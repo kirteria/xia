@@ -2961,7 +2961,7 @@ export function App() {
                   aria-label={`Select ${token.ticker}`}
                   onClick={() => { if(active){setSelectedTicker("");setSelectedCoinId(null);} else pickToken(token); }}
                   className={`block w-full border-b border-[#1d2c44] px-2 py-2.5 text-left ${
-                    active ? "bg-[#1c2f4d]" : ""
+                    active ? "border-transparent shadow-[inset_0_0_0_1px_#d9e96f]" : ""
                   }`}
                 >
                   {/* Desktop order: Tick, Minted, Floor, Block. Minted and
