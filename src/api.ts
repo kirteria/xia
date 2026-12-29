@@ -20,10 +20,17 @@ const API_BASE =
   (import.meta.env.VITE_API_BASE as string | undefined) ??
   "";
 
-async function call<T>(path: string, body?: unknown): Promise<T> {
+async function call<T>(
+  path: string,
+  body?: unknown,
+  extraHeaders?: Record<string, string>,
+): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     method: body === undefined ? "GET" : "POST",
-    headers: body === undefined ? undefined : { "content-type": "application/json" },
+    headers: {
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+      ...extraHeaders,
+    },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const json = (await res.json().catch(() => null)) as
@@ -44,7 +51,9 @@ type R<K extends keyof Actions> = ApiResponse<Actions, K>;
 type P<K extends keyof Actions> = ApiRequest<Actions, K>;
 
 export const api = {
-  getState: (_args: P<"getState">) => call<R<"getState">>("/api/state"),
+  // Web-internal state; public /api/state is hidden (404).
+  getState: (_args: P<"getState">) =>
+    call<R<"getState">>("/api/internal/state", undefined, { "x-xia-web": "1" }),
   getChiaPrice: (_args: P<"getChiaPrice">) =>
     call<R<"getChiaPrice">>("/api/price"),
   getFeeEstimate: (_args: P<"getFeeEstimate">) =>

@@ -75,8 +75,9 @@ GET /fee
 - Wallet summary carries unspent lot count, deployed count and tickers,
   open offers, and open bids. Wallet lots take `status=unspent|spent|all`
   and `ticker`. Activity carries lots, offers, bids, and paged
-  transactions for one address. Stats carries tokens, inscriptions,
-  minted lots, holders, open offers/bids, volume, and latest block.
+  transactions for one address. Stats carries `registry_launcher_id`
+  first, then tokens, inscriptions, minted lots, holders, open
+  offers/bids, volume, and latest block.
   Fee carries `feeMojos` and `fee_xch`, the exact Coinset estimate.
 
 `status` is `degraded` when API dependencies are not all healthy. Health never returns secrets or offer strings.

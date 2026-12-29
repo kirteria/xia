@@ -17,8 +17,9 @@
 //   GET /api/activity/{address}
 //   GET /api/stats
 //   GET /api/fee
-// Frontend endpoints (same Worker):
-//   GET /api/state  GET /api/price  GET /api/fee
+// Frontend endpoints (same Worker, not public API):
+//   GET /api/internal/state (x-xia-web header; /api/state is 404)
+//   GET /api/price  GET /api/fee
 //   POST /api/block-records  POST /api/actions/{name}
 //
 // Chain truth comes from the Coinset registry-lineage indexer in
@@ -80,7 +81,7 @@ function cors(origin: string | null): Record<string, string> {
   return {
     "access-control-allow-origin": allowed && origin ? origin : "https://usexia.pages.dev",
     "access-control-allow-methods": "GET, POST, OPTIONS",
-    "access-control-allow-headers": "content-type",
+    "access-control-allow-headers": "content-type, x-xia-web",
   };
 }
 
@@ -534,8 +535,17 @@ export default {
         ctx.waitUntil(refreshState(env).catch(()=>{}));
         return json({ok:true},200,origin);
       }
-      // Frontend endpoints (D1 cache, stale-while-revalidate)
-      if (path === "/api/state") return json(await cachedState(env,ctx),200,origin);
+      // Frontend endpoints (D1 cache, stale-while-revalidate).
+      // Full indexed state is web-internal only: the public
+      // /api/state route is hidden (404) and the web reads
+      // /api/internal/state with its x-xia-web header.
+      if (path === "/api/state")
+        return json({ error: "Not found." }, 404, origin);
+      if (path === "/api/internal/state") {
+        if (request.headers.get("x-xia-web") !== "1")
+          return json({ error: "Not found." }, 404, origin);
+        return json(await cachedState(env,ctx),200,origin);
+      }
       if (path === "/api/price") return json(await cachedAction(env,ctx,"price","getChiaPrice",{},60000,(v:any)=>typeof v?.usd==="number"&&v.usd>0),200,origin);
       if (path === "/api/fee") { const fee = (await runAction(env,"getFeeEstimate",{})) as { feeMojos: number }; return json({ feeMojos: fee.feeMojos, fee_xch: xchOf(fee.feeMojos) },200,origin); }
       if (path === "/api/block-records" && request.method === "POST") {
@@ -737,6 +747,9 @@ export default {
       if (path === "/api/stats") {
         const pk = await peak(env, ctx);
         return json({
+          registry_launcher_id:
+            state.registry?.launcherId ??
+            ((env.REGISTRY_LAUNCHER_ID ?? "").trim().toLowerCase() || null),
           tokens: state.tokens.length,
           inscriptions:
             state.tokens.length +
