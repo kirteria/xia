@@ -5790,9 +5790,13 @@ export function App() {
             so no partial row peeks. */}
         <Panel title="Trade History" className="flex min-h-[16rem] flex-1 flex-col" bodyClassName="flex min-h-0 flex-1 flex-col">
           {history.length === 0 ? (
-            <>
-            <div className="shrink-0 overflow-x-auto">
-              <div className="min-w-[66rem]">
+            /* Empty state uses the SAME one scroller as rows and
+               Explorer: header + empty text in one wide table, so
+               the horizontal scrollbar sits at the bottom of the
+               box, never under the header titles. Empty text is
+               sticky one visible width wide, centered on mobile. */
+            <div className="xia-trade-history-scroll">
+              <div className="xia-trade-history-table min-w-[66rem]">
                 <div className="xia-history-grid border-b border-[#2b3d5a] px-2 pb-1.5 text-center font-mono text-[9px] tracking-tight text-[#93a5bd] sm:text-[11px]">
                   <span className="whitespace-nowrap">Action</span>
                   <span className="whitespace-nowrap">Ticker</span>
@@ -5804,17 +5808,13 @@ export function App() {
                   <span className="whitespace-nowrap">Date</span>
                   <span className="whitespace-nowrap">Status</span>
                 </div>
+                <div className="xia-trade-history-empty xia-empty-state px-2">
+                  <p className="text-center font-mono text-sm text-[#93a5bd]">
+                    No trades yet for {token.ticker}.
+                  </p>
+                </div>
               </div>
             </div>
-            {/* Empty text centers in the visible panel width, not
-                inside the wide scrolling table above, so it is
-                centered on mobile too. */}
-            <div className="xia-trade-history-list xia-empty-state px-2">
-              <p className="text-center font-mono text-sm text-[#93a5bd]">
-                No trades yet for {token.ticker}.
-              </p>
-            </div>
-            </>
           ) : (
             <div className="xia-trade-history-scroll">
               <div className="xia-trade-history-table min-w-[66rem]">

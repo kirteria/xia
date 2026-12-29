@@ -552,6 +552,7 @@ body { background: var(--bg); color: var(--text); overflow: hidden; }
   flex-direction: column;
   min-height: calc(1.5rem + 6 * 2.0625rem);
   overflow: auto;
+  container-type: inline-size;
 }
 .xia-trade-history-table {
   display: flex;
@@ -560,6 +561,18 @@ body { background: var(--bg); color: var(--text); overflow: hidden; }
   min-height: 100%;
 }
 .xia-trade-history-table > * { flex: none; }
+/* Empty row flexes over all remaining box height (like
+   .xia-explorer-empty) and stays sticky at visible width, so
+   its text centers in the whole box while the one scroller's
+   horizontal bar stays at the bottom of the box. */
+.xia-trade-history-empty {
+  position: sticky;
+  left: 0;
+  align-self: flex-start;
+  width: 100cqw;
+  flex: 1 1 auto;
+  min-height: calc(6 * 2.0625rem);
+}
 /* Same visible scrollbar for Trade History and Explorer when
    their box is scrollable. */
 .xia-trade-history-scroll,
