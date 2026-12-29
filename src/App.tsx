@@ -1046,16 +1046,24 @@ function Brand({ large = false }: { large?: boolean }) {
 function StatusScreen({
   message,
   action,
+  status,
 }: {
   message: ReactNode;
   action: ReactNode;
+  status?: string;
 }) {
   return (
     <div className="flex min-h-dvh flex-col bg-[#000000] text-[#e8eef5]">
       <main className="flex flex-1 flex-col items-center justify-center px-6 pb-safe pt-safe text-center">
         <div className="xia-splash-in flex flex-col items-center">
-          <h1>
+          <h1 className="flex items-center gap-3">
             <Brand large />
+            {status ? (
+              <>
+                <span aria-hidden="true" className="font-mono text-2xl font-bold leading-none text-[#34445e]">|</span>
+                <span className="whitespace-nowrap font-mono text-lg font-bold leading-none text-[#d9e96f]">{status}</span>
+              </>
+            ) : null}
           </h1>
           <div
             className="mt-10 flex h-5 items-center justify-center"
@@ -1074,7 +1082,7 @@ function StatusScreen({
 }
 
 const statusMessageCls = "font-mono text-sm text-[#d9e96f]";
-const statusBtnCls = `${limeBtn} absolute left-1/2 top-1/2 flex h-9 w-32 -translate-x-1/2 translate-y-[calc(-50%+1.5rem)] items-center justify-center px-0 py-0`;
+const statusBtnCls = `${limeBtn} absolute left-1/2 top-1/2 flex h-9 w-32 -translate-x-1/2 -translate-y-1/2 items-center justify-center px-0 py-0`;
 
 function SplashScreen({ progress }: { progress: number }) {
   // The label follows the bar forward only — it never cycles back
@@ -2237,7 +2245,8 @@ export function App() {
   if (notFound) {
     return (
       <StatusScreen
-        message={<p className={statusMessageCls}>404 — Page not found.</p>}
+        status="404 - NOT FOUND"
+        message={null}
         action={
           <a href="/market" className={statusBtnCls}>
             Go to Market
@@ -2252,7 +2261,8 @@ export function App() {
   if (state.error || !state.data) {
     return (
       <StatusScreen
-        message={<p className={statusMessageCls}>Failed to load.</p>}
+        status="LOAD FAILED"
+        message={null}
         action={
           <button
             type="button"
