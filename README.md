@@ -2,15 +2,28 @@
 
 XIA is an on-chain inscription asset protocol on Chia, where fixed token lots live inside one-mojo coins and move by puzzle rules.
 
-Web: https://usexia.pages.dev
-Data API: https://data.usexia.workers.dev
+## What is XIA?
 
-## Structure
+A normal Chia coin can carry any amount. An XIA inscription coin carries exactly **1 mojo** and locks a fixed token lot inside its puzzle.
 
-- `src/` - web app (Cloudflare Pages)
-- `public/` - `icon.png`, `og-image.png`, SPA fallback `_redirects`
-- `worker/` - data API Worker + D1 migrations
-- `wrangler.toml` - Worker `data` (data.usexia.workers.dev)
+Example: deploy `XIA` with supply `100,000` and lot `1,000`. The supply becomes 100 inscription lots. Each mint creates one 1-mojo coin worth `1,000 XIA`. The lot cannot split, merge, or change amount.
+
+## How it works
+
+- **Registry** - one singleton controls deploy and mint, rejects duplicate tickers, and enforces supply, mint price, and max per wallet.
+- **Inscription coin** - one unspent 1-mojo coin carries ticker, lot, deploy ID, and owner.
+- **Transfer** - spend the old coin, create one descendant with the same ticker and lot, new owner.
+- **Burn** - spend the coin with no descendant. The lot ends and the mojo returns.
+- **Buy / Sell** - Chia offers move the inscription lot and XCH in one bundle.
+- **Indexer** - reads registry lineage from chain, verifies puzzle hashes, and displays tokens, lots, offers, and activity. The indexer cannot create supply.
+
+Rules live in Chia puzzles, not in a server database.
+
+## Web
+
+- Web: https://usexia.pages.dev
+- Data API: https://data.usexia.workers.dev
+- Wallet: Chia Cloud Wallet OAuth
 
 ## Routes
 
@@ -28,20 +41,25 @@ GET /api/wallets/{address}/lots
 GET /api/activity/{address}
 ```
 
-## Deploy
+## Structure
 
-Worker + D1 first:
+- `src/` - web app, Cloudflare Pages
+- `public/` - `icon.png`, `og-image.png`, SPA fallback
+- `worker/` - data API Worker and D1 migrations
+- `wrangler.toml` - Worker `data`
+
+## Deploy
 
 ```
 npm install
 npx wrangler d1 create xia-data
-# put the database_id into wrangler.toml
 npm run db:migrate
 npm run worker:deploy
+npm run build
 ```
 
-Pages: connect this repo, project `usexia`, build command `npm run build`, output `dist`.
+Pages project `usexia`, build `npm run build`, output `dist`.
 
-Wallet login is Chia Cloud Wallet OAuth. Register the app with redirect URI `https://usexia.pages.dev/oauth/callback`, then set `VITE_XIA_OAUTH_CLIENT_ID` in Pages environment variables.
+OAuth redirect URI: `https://usexia.pages.dev/oauth/callback`
 
-XIA is experimental and unaudited. No warranty.
+XIA is experimental and unaudited.
