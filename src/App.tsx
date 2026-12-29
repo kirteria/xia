@@ -8008,7 +8008,9 @@ export function App() {
         <p className="min-w-0 whitespace-nowrap text-[#93a5bd]">
           Gas{" "}
           <span className="font-bold text-[#d9e96f]">
-            {fmtGas(feeEstimate.data?.feeMojos)} XCH
+            <BlinkValue
+              value={`${fmtGas(feeEstimate.data?.feeMojos)} XCH`}
+            />
           </span>
         </p>
       </footer>
