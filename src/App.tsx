@@ -4296,13 +4296,21 @@ export function App() {
         )
       : lots;
     const offers = data.offers.filter((o) => o.sellerAddress === address && o.status === "open");
-    const balance = isMock ? 1234500000000 : 0;
     const last = lastWalletActivity(data.events, address);
     return (
       <div className="flex min-h-0 flex-1 flex-col gap-3">
         <div className="grid gap-3 lg:grid-cols-12">
-          <Panel title="Balance" className="lg:col-span-5" right={
-            <div className="font-mono text-base font-bold text-[#e8eef5]">{fmtXch(balance)} <span className="text-sm text-[#d9e96f]">XCH</span></div>}>
+          <Panel title="Address" className="lg:col-span-5" right={
+            <a
+              href={`https://www.spacescan.io/address/${address}`}
+              target="_blank"
+              rel="noreferrer"
+              title={address}
+              aria-label={`Open ${address} on Spacescan`}
+              className="min-w-0 truncate text-right font-mono text-sm font-bold text-[#e8eef5] hover:text-[#d9e96f]"
+            >
+              {shortAddress(address)}
+            </a>}>
             <div className="grid auto-rows-fr grid-cols-2 gap-2 font-mono text-xs">
               {[["Inscription Lots",String(lots.length)],["Locked in Lots",`${lots.length} Mojo`],["Offers",String(offers.length)],["Last Activity",last]].map(([k,v])=>(
                 <div key={k} className="min-w-0 border border-[#1d2c44] px-2 py-1.5">
@@ -4329,17 +4337,40 @@ export function App() {
             <div className="flex min-h-[20rem] flex-1 items-center justify-center font-mono text-sm text-[#93a5bd]">No inscription lots match this search.</div>
           ) : (
             <div className="grid min-h-[20rem] flex-1 content-start gap-2 overflow-y-auto pr-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 min-[2200px]:grid-cols-5 lg:min-h-0">
-              {filteredPublicLots.map((coin)=>(
+              {filteredPublicLots.map((coin)=>{
+                const coinToken = data.tokens.find((t) => t.ticker === coin.ticker);
+                return (
                 <div key={coin.id} className="flex h-[160px] flex-col border border-[#2b3d5a] bg-[#101c2d]">
                   <div className="flex items-baseline justify-between gap-2 px-3 py-2.5">
                     <span className="font-mono text-base font-bold text-[#d9e96f]">{coin.ticker}</span>
                     <span className="font-mono text-base font-bold text-[#e8eef5]">{fmtInt(coin.amount)}</span>
                   </div>
                   <div className="flex flex-1 items-center px-3"><div className="w-full space-y-3 font-mono text-xs font-bold">
-                    <div className="flex justify-between"><span className="text-[#e8eef5]">Coin ID <span className="font-normal text-[#93a5bd]">{trunc(coin.coinId,10)}</span></span><span className="text-[#e8eef5]">Block <span className="font-normal text-[#93a5bd]">{fmtInt(coin.createdHeight)}</span></span></div>
-                    <div className="flex justify-between"><span className="text-[#e8eef5]">Floor Price <span className="font-normal text-[#93a5bd]">{token?.floorXch==null?"—":`${fmtPrice(token.floorXch)} XCH`}</span></span><span className="text-[#d9e96f]">{offers.some(o=>o.coinDbId===coin.id)?"Listed":"Unlisted"}</span></div>
+                    <div className="flex justify-between gap-2 whitespace-nowrap"><span className="text-[#e8eef5]">Coin ID <span className="font-normal text-[#93a5bd]">{trunc(coin.coinId,10)}</span></span><span className="text-[#e8eef5]">Block <span className="font-normal text-[#93a5bd]">{fmtInt(coin.createdHeight)}</span></span></div>
+                    <div className="flex justify-between gap-2 whitespace-nowrap"><span className="text-[#e8eef5]">Floor Price <span className="font-normal text-[#93a5bd]">{coinToken?.floorXch==null?"—":`${fmtPrice(coinToken.floorXch)} XCH`}</span></span><span className="text-[#d9e96f]">{offers.some(o=>o.coinDbId===coin.id)?"Listed":"Unlisted"}</span></div>
                   </div></div>
-                </div>))}
+                  <div className="px-2.5 pb-2.5 pt-1">
+                    <button
+                      type="button"
+                      className="h-10 w-full min-w-0 truncate border border-[#3a4f6e] bg-transparent px-1 py-2 font-mono text-sm font-bold text-[#e8eef5]"
+                      aria-label={`Trade ${coin.ticker}`}
+                      onClick={() => {
+                        setSelectedTicker(coin.ticker);
+                        setTradeMenuOpen(false);
+                        setTradeLotMenuOpen(false);
+                        setTradeBuyOfferId(null);
+                        setTradeSellCoinId(null);
+                        setTradeSellPrice(null);
+                        setTradeSellShake(false);
+                        setTradeBuyError("");
+                        setTradeSellError("");
+                        setView("trade");
+                      }}
+                    >
+                      Trade
+                    </button>
+                  </div>
+                </div>);})}
             </div>)}
         </Panel>
       </div>
