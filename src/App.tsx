@@ -782,7 +782,7 @@ function Inspector({
     [],
   );
   if (!coin) {
-    return <p className="font-mono text-sm text-[#93a5bd]">No inscription coin selected.</p>;
+    return <p className="xia-empty-state font-mono text-sm text-[#93a5bd]">No inscription coin selected.</p>;
   }
   const unspent = coin.spentHeight === null;
   // Last Owner always shows the real xch address value: the
@@ -1046,6 +1046,14 @@ const LOADING_SUBS = [
 
 function Brand({ large = false }: { large?: boolean }) {
   const size = large ? "text-4xl" : "text-3xl";
+  // Header only (large = loading/status, untouched): the header
+  // sits inside .xia-shell, where the global no-overlap rule
+  // gives every span overflow:hidden. Brace glyphs are taller
+  // than the leading-none line box, so they were clipped top
+  // and bottom in the header while loading (outside .xia-shell)
+  // rendered fine. overflow-visible on the header spans makes
+  // the header logo match the loading logo exactly.
+  const unclip = large ? "" : " overflow-visible";
   return (
     <div className="flex items-center gap-2">
       {/* Brace glyphs sit ~0.075em lower than cap letters in
@@ -1053,13 +1061,13 @@ function Brand({ large = false }: { large?: boolean }) {
           up and the X back down: X stays on the XIA title
           baseline/center, braces center on the X. */}
       <span
-        className={`inline-block -translate-y-[0.075em] font-mono ${size} font-bold leading-none text-[#d9e96f]`}
+        className={`inline-block -translate-y-[0.075em] font-mono ${size} font-bold leading-none text-[#d9e96f]${unclip}`}
       >
         {"{"}
-        <span className="inline-block translate-y-[0.075em]">X</span>
+        <span className={`inline-block translate-y-[0.075em]${unclip}`}>X</span>
         {"}"}
       </span>
-      <span className={`font-mono ${size} font-bold leading-none text-[#e8eef5]`}>XIA</span>
+      <span className={`font-mono ${size} font-bold leading-none text-[#e8eef5]${unclip}`}>XIA</span>
     </div>
   );
 }
@@ -2785,14 +2793,14 @@ export function App() {
             onChange={(e) => setMarketSearch(e.target.value)}
           />
           {data.tokens.length === 0 ? (
-            <div className="xia-market-list flex flex-col items-center justify-center text-center">
+            <div className="xia-market-list xia-empty-state flex-col">
               <p className="font-mono text-sm text-[#93a5bd]">No tokens yet.</p>
               <button type="button" className={`${limeBtn} mt-3`} onClick={() => setView("deploy")}>
                 Deploy First Ticker
               </button>
             </div>
           ) : marketTokens.length === 0 ? (
-            <div className="xia-market-list flex items-center justify-center text-center">
+            <div className="xia-market-list xia-empty-state">
               <p className="font-mono text-sm text-[#93a5bd]">
                 No tokens match this search.
               </p>
@@ -3244,9 +3252,9 @@ export function App() {
         <Panel
           title="Mint"
           className="flex flex-1 flex-col"
-          bodyClassName="flex flex-1 items-center justify-center"
+          bodyClassName="flex min-h-0 flex-1"
         >
-          <div className="py-6 text-center">
+          <div className="xia-empty-state flex-col py-6">
             <p className="font-mono text-sm text-[#93a5bd]">No tokens yet.</p>
             <button type="button" className={`${limeBtn} mt-3`} onClick={() => setView("deploy")}>
               Deploy First Ticker
@@ -3706,7 +3714,7 @@ export function App() {
   // tab. The header Connect Wallet unlocks both tabs; Disconnect
   // locks them again.
   const renderLocked = (tab: "Wallet" | "Activity") => (
-    <div className="flex min-h-0 flex-1 items-center justify-center px-3 text-center">
+    <div className="xia-empty-state px-3">
       <p className="font-mono text-sm font-bold text-[#93a5bd]">
         Connect wallet first to access {tab}
       </p>
@@ -3749,13 +3757,13 @@ export function App() {
       : deployed;
     if (deployed.length === 0)
       return (
-        <div className="flex min-h-[20rem] flex-1 items-center justify-center px-2 text-center font-mono text-sm text-[#93a5bd] lg:min-h-0">
+        <div className="xia-empty-state min-h-[20rem] px-2 font-mono text-sm text-[#93a5bd] lg:min-h-0">
           <p>No deployed tokens.</p>
         </div>
       );
     if (filtered.length === 0)
       return (
-        <div className="flex min-h-[20rem] flex-1 items-center justify-center px-2 lg:min-h-0">
+        <div className="xia-empty-state min-h-[20rem] px-2 lg:min-h-0">
           <p className="text-center font-mono text-sm text-[#93a5bd]">
             No deployed tokens match this search.
           </p>
@@ -3991,11 +3999,11 @@ export function App() {
           // (full remaining screen height, same size as the lot
           // grid) with its text centered — never a small line
           // at the top shrinking the panel.
-          <div className="flex min-h-[20rem] flex-1 items-center justify-center px-2 text-center font-mono text-sm text-[#93a5bd] lg:min-h-0">
+          <div className="xia-empty-state min-h-[20rem] px-2 font-mono text-sm text-[#93a5bd] lg:min-h-0">
             <p>No inscription lots.</p>
           </div>
         ) : filteredLots.length === 0 ? (
-          <div className="flex min-h-[20rem] flex-1 items-center justify-center px-2 lg:min-h-0">
+          <div className="xia-empty-state min-h-[20rem] px-2 lg:min-h-0">
             <p className="text-center font-mono text-sm text-[#93a5bd]">
               No inscription lots match this search.
             </p>
@@ -4274,9 +4282,9 @@ export function App() {
           {walletLotTab === "deployed" ? (
             renderDeployedTokens(address)
           ) : lots.length===0 ? (
-            <div className="flex min-h-[20rem] flex-1 items-center justify-center font-mono text-sm text-[#93a5bd]">No inscription lots.</div>
+            <div className="xia-empty-state min-h-[20rem] font-mono text-sm text-[#93a5bd]">No inscription lots.</div>
           ) : filteredPublicLots.length===0 ? (
-            <div className="flex min-h-[20rem] flex-1 items-center justify-center font-mono text-sm text-[#93a5bd]">No inscription lots match this search.</div>
+            <div className="xia-empty-state min-h-[20rem] font-mono text-sm text-[#93a5bd]">No inscription lots match this search.</div>
           ) : (
             <div className="grid min-h-[20rem] flex-1 content-start gap-2 overflow-y-auto pr-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 min-[2200px]:grid-cols-5 lg:min-h-0">
               {filteredPublicLots.map((coin)=>{
@@ -4891,7 +4899,7 @@ export function App() {
     // bar) in the fully empty state, no ticker deployed yet;
     // the order book always shows this centered text instead.
     const renderEmptyBookSide = (text: string) => (
-      <div className="xia-book-list flex items-center justify-center px-2">
+      <div className="xia-book-list xia-empty-state xia-book-empty px-2">
         <p className="text-center font-mono text-sm text-[#93a5bd]">{text}</p>
       </div>
     );
@@ -4998,7 +5006,7 @@ export function App() {
                     vertically in the card. */}
                 <div className="xia-select-token-list min-h-0 flex-1 content-start overflow-y-auto p-3">
                   {tradePopupTokens.length === 0 && (
-                    <p className="col-span-full flex min-h-[23rem] items-center justify-center text-center font-mono text-sm text-[#93a5bd]">
+                    <p className="xia-empty-state col-span-full h-full min-h-[23rem] font-mono text-sm text-[#93a5bd]">
                       {data.tokens.length === 0
                         ? "No tokens yet."
                         : "No tokens match this search."}
@@ -5070,7 +5078,7 @@ export function App() {
             left/right when the columns do not fit. All lime, no
             red/green. */}
         <Panel title="Order Book" className="flex min-h-[24rem] flex-1 flex-col" bodyClassName="flex min-h-0 flex-1 flex-col">
-          <div className="flex min-h-0 flex-1 overflow-x-auto">
+          <div className="xia-book-scroll flex min-h-0 flex-1 overflow-x-auto">
             <div className="flex min-w-[21rem] flex-1 flex-col">
               <div className="xia-book-grid border-b border-[#2b3d5a] px-2 pb-1.5 text-center font-mono text-[9px] tracking-tight text-[#93a5bd] sm:text-[11px]">
                 <span className="whitespace-nowrap">Price (XCH)</span>
@@ -5296,7 +5304,7 @@ export function App() {
             }
           >
             {hasToken && !buyOffer ? (
-              <div className="flex min-h-0 flex-1 items-center justify-center px-2">
+              <div className="xia-empty-state px-2">
                 <p className="text-center font-mono text-sm text-[#93a5bd]">
                   {asks.length === 0
                     ? `No sell offers for ${token.ticker} yet.`
@@ -5437,7 +5445,7 @@ export function App() {
           >
             {hasToken && sellPopupLots.length === 0 ? (
               <div className="flex min-h-0 flex-1 flex-col">
-                <div className="flex min-h-0 flex-1 items-center justify-center px-2">
+                <div className="xia-empty-state px-2">
                   <p className="text-center font-mono text-sm text-[#93a5bd]">
                     No {token.ticker} lots to sell.
                   </p>
@@ -5670,7 +5678,7 @@ export function App() {
               </div>
               <div className="xia-select-token-list xia-select-lot-list min-h-0 flex-1 content-start overflow-y-auto p-3">
                 {sellPopupLots.length === 0 && (
-                  <p className="col-span-full flex min-h-[26.125rem] items-center justify-center text-center font-mono text-sm text-[#93a5bd]">
+                  <p className="xia-empty-state col-span-full h-full min-h-[26.125rem] font-mono text-sm text-[#93a5bd]">
                     No {token.ticker} lots to sell.
                   </p>
                 )}
@@ -5742,8 +5750,8 @@ export function App() {
         <Panel title="Trade History" className="flex min-h-[16rem] flex-1 flex-col" bodyClassName="flex min-h-0 flex-1 flex-col">
           {history.length === 0 ? (
             <>
-            <div className="flex min-h-0 flex-1 overflow-x-auto">
-              <div className="flex min-w-[66rem] flex-1 flex-col">
+            <div className="shrink-0 overflow-x-auto">
+              <div className="min-w-[66rem]">
                 <div className="xia-history-grid border-b border-[#2b3d5a] px-2 pb-1.5 text-center font-mono text-[9px] tracking-tight text-[#93a5bd] sm:text-[11px]">
                   <span className="whitespace-nowrap">Action</span>
                   <span className="whitespace-nowrap">Ticker</span>
@@ -5760,7 +5768,7 @@ export function App() {
             {/* Empty text centers in the visible panel width, not
                 inside the wide scrolling table above, so it is
                 centered on mobile too. */}
-            <div className="xia-trade-history-list flex items-center justify-center px-2">
+            <div className="xia-trade-history-list xia-empty-state px-2">
               <p className="text-center font-mono text-sm text-[#93a5bd]">
                 No trades yet for {token.ticker}.
               </p>
@@ -6327,7 +6335,7 @@ export function App() {
               up/down and sideways. The empty text centers in the
               visible panel width, not the wide table. */}
           <div className="xia-explorer-list">
-            <div className="min-w-[42rem]">
+            <div className="xia-explorer-table min-w-[42rem]">
               <div className={`xia-explorer-block-grid ${headCls}`}>
                 <span className="whitespace-nowrap">Block</span>
                 <span className="whitespace-nowrap">Hash</span>
@@ -6360,7 +6368,7 @@ export function App() {
                     </div>
               ))}
               {blocks.length === 0 && (
-                <div className="xia-explorer-empty flex items-center justify-center px-2">
+                <div className="xia-explorer-empty xia-empty-state px-2">
                   <p className="text-center font-mono text-sm text-[#93a5bd]">
                     {q ? "No blocks match this search." : "No blocks yet."}
                   </p>
@@ -6372,7 +6380,7 @@ export function App() {
 
         <Panel title="Latest Transactions" className="flex min-h-[17rem] flex-1 flex-col" bodyClassName="flex min-h-0 flex-1 flex-col">
           <div className="xia-explorer-list">
-            <div className="min-w-[58rem]">
+            <div className="xia-explorer-table min-w-[58rem]">
               <div className={`xia-explorer-tx-grid ${headCls}`}>
                 <span className="whitespace-nowrap">Type</span>
                 <span className="whitespace-nowrap">Ticker</span>
@@ -6446,7 +6454,7 @@ export function App() {
                     </div>
               ))}
               {allTransactions.length === 0 && (
-                <div className="xia-explorer-empty flex items-center justify-center px-2">
+                <div className="xia-explorer-empty xia-empty-state px-2">
                   <p className="text-center font-mono text-sm text-[#93a5bd]">
                     {q ? "No transactions match this search." : "No transactions yet."}
                   </p>
@@ -6458,7 +6466,7 @@ export function App() {
 
         <Panel title="Latest Tokens" className="flex min-h-[17rem] flex-1 flex-col" bodyClassName="flex min-h-0 flex-1 flex-col">
           <div className="xia-explorer-list">
-            <div className="min-w-[68rem]">
+            <div className="xia-explorer-table min-w-[68rem]">
               <div className={`xia-explorer-token-grid ${headCls}`}>
                 <span className="whitespace-nowrap">Ticker</span>
                 <span className="whitespace-nowrap">Name</span>
@@ -6553,7 +6561,7 @@ export function App() {
                     </div>
               ))}
               {latestTokens.length === 0 && (
-                <div className="xia-explorer-empty flex items-center justify-center px-2">
+                <div className="xia-explorer-empty xia-empty-state px-2">
                   <p className="text-center font-mono text-sm text-[#93a5bd]">
                     {q ? "No tokens match this search." : "No tokens yet."}
                   </p>
@@ -6912,8 +6920,8 @@ export function App() {
               scrolls left/right on a small screen instead of
               squeezing. An empty filter keeps the header and
               centers its text in the same-size box. */}
-          <div className="mt-2 min-h-[20rem] flex-1 overflow-auto lg:min-h-0">
-            <div className="min-w-[58rem]">
+          <div className="xia-activity-list mt-2 min-h-[20rem] flex-1 overflow-auto lg:min-h-0">
+            <div className="xia-explorer-table min-w-[58rem]">
               <div className={`xia-explorer-tx-grid sticky top-0 bg-[#0a121f] pt-1 ${headCls}`}>
                 <span className="whitespace-nowrap">Type</span>
                 <span className="whitespace-nowrap">Ticker</span>
@@ -6925,7 +6933,7 @@ export function App() {
                 <span className="whitespace-nowrap">Status</span>
               </div>
               {visible.length === 0 ? (
-                <div className="flex min-h-[13.75rem] items-center justify-center px-2">
+                <div className="xia-explorer-empty xia-empty-state px-2">
                   <p className="text-center font-mono text-sm text-[#93a5bd]">
                     No activity in this filter.
                   </p>

@@ -493,6 +493,29 @@ body { background: var(--bg); color: var(--text); overflow: hidden; }
    side keeps the same locked height with its placeholder text
    centered in the box. */
 .xia-book-list { flex: 1 1 auto; min-height: calc(5 * 2.75rem); }
+/* Every empty state, every tab: fill the box it sits in and
+   center its text both ways in the VISIBLE width. Wide tables
+   scroll sideways, so their empty row is sticky at the left
+   edge and exactly one visible container wide (100cqw) —
+   never centered inside the off-screen wide table. */
+.xia-empty-state {
+  display: flex;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+.xia-empty-state > p { max-width: 100%; margin: 0; text-align: center; }
+.xia-book-scroll { container-type: inline-size; }
+.xia-book-empty {
+  position: sticky;
+  left: 0;
+  align-self: flex-start;
+  width: 100cqw;
+}
 /* Trade History grid, same style as the order book: header titles
    and values centered in their column. Columns are fluid with a
    minimum each, so the table always fills the panel width and the
@@ -577,18 +600,37 @@ body { background: var(--bg); color: var(--text); overflow: hidden; }
 /* Locked Explorer box: 1.375rem header row (fixed in App.tsx)
    + 5 rows of 2.75rem on mobile, 7 on desktop. One scroller
    for header and values together, both directions. */
+.xia-explorer-list,
+.xia-activity-list {
+  display: flex;
+  flex-direction: column;
+  container-type: inline-size;
+}
 .xia-explorer-list {
   flex: 1 1 auto;
   min-height: calc(1.375rem + 5 * 2.75rem);
   overflow: auto;
-  container-type: inline-size;
 }
+/* Height chain into the wide table: the table stretches to the
+   full scroller height, header/rows keep their size, and the
+   empty row flexes over all remaining height so its text is
+   centered in the whole box, not in a fixed strip at the top.
+   With rows taller than the box the table grows past 100% and
+   scrolls as before. */
+.xia-explorer-table {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  min-height: 100%;
+}
+.xia-explorer-table > * { flex: none; }
 .xia-explorer-empty {
   position: sticky;
   left: 0;
+  align-self: flex-start;
   width: 100cqw;
+  flex: 1 1 auto;
   min-height: calc(5 * 2.75rem);
-  height: calc(100% - 1.375rem);
 }
 
 /* Inscription lot card flip: Transfer turns the same box over to its
