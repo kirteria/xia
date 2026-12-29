@@ -322,13 +322,17 @@ export default {
         const raw = await request.text();
         let body:any={}; try{body=JSON.parse(raw)}catch{}
         if (body.type === "coinset.webhook.verify") return json({challenge: body.challenge ?? request.headers.get("x-coinset-webhook-challenge")},200,origin);
-        const secret=env.COINSET_WEBHOOK_SECRET;
-        if (secret) {
+        const secrets=(env.COINSET_WEBHOOK_SECRET||"").split(",").map((x:string)=>x.trim()).filter(Boolean);
+        if (secrets.length) {
           const ts=request.headers.get("x-coinset-timestamp-ms")||""; const sig=(request.headers.get("x-coinset-signature")||"").toLowerCase();
-          const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
-          const mac=await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(ts+"."+raw));
-          const hex=[...new Uint8Array(mac)].map(b=>b.toString(16).padStart(2,"0")).join("");
-          if (hex!==sig) return json({error:"Invalid signature."},401,origin);
+          let ok=false;
+          for (const secret of secrets) {
+            const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+            const mac=await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(ts+"."+raw));
+            const hex=[...new Uint8Array(mac)].map(b=>b.toString(16).padStart(2,"0")).join("");
+            if (hex===sig) { ok=true; break; }
+          }
+          if (!ok) return json({error:"Invalid signature."},401,origin);
         }
         const eventId=request.headers.get("x-coinset-event-id");
         if (eventId) { const seen=await env.DB.prepare("INSERT OR IGNORE INTO webhook_events(event_id,received_at) VALUES(?,?)").bind(eventId,Date.now()).run(); if(!seen.meta.changes) return json({ok:true,duplicate:true},200,origin); }
