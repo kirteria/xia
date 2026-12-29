@@ -26,7 +26,7 @@ Rules live in Chia puzzles, not in a server database.
 
 ## Routes
 
-`/market` `/market/{ticker}-{coinId}` `/trade` `/trade/select/{ticker}-{coinId}` `/trade/token/{ticker}-{coinId}` `/deploy` `/mint` `/mint/token/{ticker}-{coinId}` `/explorer` `/explorer/token/{ticker}-{coinId}` `/wallet` `/wallet/user/{address}` `/activity` `/activity/{address}` `/docs` `/oauth/callback`
+`/market` `/market/{ticker}-{coinId}` `/trade` `/trade/select/{ticker}-{coinId}` `/trade/token/{ticker}-{coinId}` `/trade/history/{ticker}-{coinId}?type=buy&status=success&date=2026-12-29` `/deploy` `/mint` `/mint/token/{ticker}-{coinId}` `/explorer` `/explorer/block/{block}` `/explorer/transactions/{ticker}-{coinId}?type=buy&status=success&date=2026-12-29` `/explorer/tokens/{ticker}-{coinId}` `/explorer/inspect/{ticker}-{coinId}?block={block}&status=success` `/wallet` `/wallet/user/{address}` `/wallet/user/{address}?{ticker}-{coinId}&action=transfer` `/activity` `/activity/user/all-{address}` `/activity/user/trade-{address}` `/activity/user/all-{address}?type=buy&{ticker}-{coinId}&status=success&date=2026-12-29` `/docs` `/oauth/callback`
 
 ## API
 

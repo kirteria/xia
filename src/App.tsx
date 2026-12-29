@@ -79,95 +79,63 @@ type View =
 // prefix before the route segment is kept, so pushState stays
 // inside the space there and is the plain route on Pages.
 type Route = {
-  view: View;
-  base: string;
-  tokenSlug: string | null;
-  ticker: string | null;
-  tradeSelect: boolean;
-  explorerPopup: boolean;
-  mintToken: boolean;
-  address: string | null;
-  oauthCallback: boolean;
-  notFound: boolean;
+  view: View; base: string; tokenSlug: string | null; ticker: string | null;
+  tradeSelect: boolean; tradeHistory: boolean; explorerPopup: boolean; mintToken: boolean;
+  explorerKind: "block" | "transactions" | "tokens" | "inspect" | null;
+  block: number | null; queryType: string | null; queryStatus: string | null; queryDate: string | null;
+  address: string | null; activityFilter: string; walletSlug: string | null; walletAction: string | null;
+  activitySlug: string | null; oauthCallback: boolean; notFound: boolean;
 };
-const ROUTE_VIEWS: View[] = [
-  "market",
-  "trade",
-  "mint",
-  "deploy",
-  "explorer",
-  "wallet",
-  "activity",
-  "docs",
-];
+const ROUTE_VIEWS: View[] = ["market","trade","mint","deploy","explorer","wallet","activity","docs"];
 const slugTicker = (slug: string | null): string | null => {
   if (!slug) return null;
   const m = /^(.+)-(?:0x)?([0-9a-fA-F]{64})$/.exec(slug);
   return m?.[1] ?? slug;
 };
 const tokenSlug = (token: Token | undefined): string | null =>
-  token?.deployId
-    ? `${token.ticker}-${token.deployId.replace(/^0x/i, "")}`
-    : null;
-function parseRoute(pathname: string): Route {
+  token?.deployId ? `${token.ticker}-${token.deployId.replace(/^0x/i, "")}` : null;
+function parseRoute(pathname: string, search = ""): Route {
   const segments = pathname.split("/").filter(Boolean).map(decodeURIComponent);
-  const route: Route = {
-    view: "market",
-    base: "",
-    tokenSlug: null,
-    ticker: null,
-    tradeSelect: false,
-    explorerPopup: false,
-    mintToken: false,
-    address: null,
-    oauthCallback: false,
-    notFound: false,
-  };
+  const params = new URLSearchParams(search);
+  const bareSlug = search.replace(/^\?/, "").split("&").map(decodeURIComponent).find((x) => /^.+-(?:0x)?[0-9a-fA-F]{64}$/.test(x)) ?? null;
+  const route: Route = { view:"market",base:"",tokenSlug:null,ticker:null,tradeSelect:false,tradeHistory:false,explorerPopup:false,mintToken:false,explorerKind:null,block:null,queryType:params.get("type"),queryStatus:params.get("status"),queryDate:params.get("date"),address:null,activityFilter:"all",walletSlug:null,walletAction:params.get("action"),activitySlug:null,oauthCallback:false,notFound:false };
   if (!segments.length) return route;
-  if (segments[0] === "oauth" && segments[1] === "callback" && segments.length === 2) {
-    route.oauthCallback = true;
-    return route;
-  }
-  if (!ROUTE_VIEWS.includes(segments[0] as View)) {
-    route.notFound = true;
-    return route;
-  }
-  route.view = segments[0] as View;
-  const rest = segments.slice(1);
+  if (segments[0]==="oauth" && segments[1]==="callback" && segments.length===2) { route.oauthCallback=true; return route; }
+  if (!ROUTE_VIEWS.includes(segments[0] as View)) { route.notFound=true; return route; }
+  route.view=segments[0] as View; const rest=segments.slice(1);
   const valid =
-    (route.view === "market" && rest.length <= 1) ||
-    (route.view === "trade" && (rest.length === 0 || (rest.length === 2 && ["select","token"].includes(rest[0])))) ||
-    (route.view === "mint" && (rest.length === 0 || (rest.length === 2 && rest[0] === "token"))) ||
-    (route.view === "explorer" && (rest.length === 0 || (rest.length === 2 && rest[0] === "token"))) ||
-    (route.view === "wallet" && (rest.length === 0 || (rest.length === 2 && rest[0] === "user"))) ||
-    (route.view === "activity" && rest.length <= 1) ||
-    ((route.view === "deploy" || route.view === "docs") && rest.length === 0);
-  if (!valid) { route.notFound = true; return route; }
-  if (route.view === "market" && rest[0]) route.tokenSlug = rest[0];
-  if (route.view === "trade" && rest[0] === "select" && rest[1]) {
-    route.tradeSelect = true;
-    route.tokenSlug = rest[1];
+    (route.view==="market" && rest.length<=1) ||
+    (route.view==="trade" && (rest.length===0 || (rest.length===1 && rest[0]==="select") || (rest.length===2 && ["select","token","history"].includes(rest[0])))) ||
+    (route.view==="mint" && (rest.length===0 || (rest.length===2 && rest[0]==="token"))) ||
+    (route.view==="explorer" && (rest.length===0 || (rest.length===2 && ["block","transactions","tokens","inspect","token"].includes(rest[0])))) ||
+    (route.view==="wallet" && (rest.length===0 || (rest.length===2 && rest[0]==="user"))) ||
+    (route.view==="activity" && (rest.length===0 || (rest.length===2 && rest[0]==="user"))) ||
+    ((route.view==="deploy"||route.view==="docs") && rest.length===0);
+  if (!valid) { route.notFound=true; return route; }
+  if (route.view==="market" && rest[0]) route.tokenSlug=rest[0];
+  if (route.view==="trade" && rest[0]==="select") { route.tradeSelect=true; route.tokenSlug=rest[1]??null; }
+  if (route.view==="trade" && rest[0]==="token") route.tokenSlug=rest[1];
+  if (route.view==="trade" && rest[0]==="history") { route.tradeHistory=true; route.tokenSlug=rest[1]; }
+  if (route.view==="mint" && rest[0]==="token") { route.mintToken=true; route.tokenSlug=rest[1]; }
+  if (route.view==="explorer" && rest[0]) {
+    route.explorerKind=(rest[0]==="token"?"inspect":rest[0]) as Route["explorerKind"];
+    if (rest[0]==="block") route.block=Number(rest[1])||null; else route.tokenSlug=rest[1];
+    route.explorerPopup=route.explorerKind==="inspect";
+    if (params.get("block")) route.block=Number(params.get("block"))||null;
   }
-  if (route.view === "trade" && rest[0] === "token" && rest[1])
-    route.tokenSlug = rest[1];
-  if (route.view === "mint" && rest[0] === "token" && rest[1]) {
-    route.mintToken = true;
-    route.tokenSlug = rest[1];
+  if (route.view==="wallet" && rest[0]==="user") { route.address=rest[1]; route.walletSlug=bareSlug; }
+  if (route.view==="activity" && rest[0]==="user") {
+    const m=/^(all|mint|deploy|transfer|trade)-(xch1.+)$/.exec(rest[1]);
+    if (!m) { route.notFound=true; return route; }
+    route.activityFilter=m[1]; route.address=m[2]; route.activitySlug=bareSlug;
   }
-  if (route.view === "explorer" && rest[0] === "token" && rest[1]) {
-    route.explorerPopup = true;
-    route.tokenSlug = rest[1];
-  }
-  if (route.view === "wallet" && rest[0] === "user" && rest[1])
-    route.address = rest[1];
-  if (route.view === "activity" && rest[0]) route.address = rest[0];
-  route.ticker = slugTicker(route.tokenSlug);
+  route.ticker=slugTicker(route.tokenSlug);
   return route;
 }
 const INITIAL_ROUTE: Route =
   typeof window === "undefined"
     ? parseRoute("/market")
-    : parseRoute(window.location.pathname);
+    : parseRoute(window.location.pathname, window.location.search);
 
 type DeployField =
   | "ticker"
@@ -1312,7 +1280,7 @@ export function App() {
   const pathnameRoute =
     typeof window === "undefined"
       ? INITIAL_ROUTE
-      : parseRoute(window.location.pathname);
+      : parseRoute(window.location.pathname, window.location.search);
   const publicRouteAddress =
     routeAddress ??
     (view === "wallet" && pathnameRoute.view === "wallet"
@@ -1719,6 +1687,7 @@ export function App() {
     setWalletAction((prev) =>
       prev && prev.coinId === coinId ? { ...prev, open: false } : prev,
     );
+  useEffect(()=>{if(view!=="wallet"||!walletSel?.action||walletAction?.open)return;const coin=(state.data?.coins??[]).find(c=>`${c.ticker}-${c.coinId.replace(/^0x/i,"")}`===walletSel.slug);if(coin&&(walletSel.action==="transfer"||walletSel.action==="burn"))setWalletAction({coinId:coin.id,open:true,kind:walletSel.action});},[view,walletSel,state.data]);
   const [transferTo, setTransferTo] = useState("");
   const [sendTo, setSendTo] = useState("");
   const [sendAmount, setSendAmount] = useState("1.0");
@@ -1836,14 +1805,20 @@ export function App() {
   // View on Activity state.
   const [activityFocusTxId, setActivityFocusTxId] = useState<string | null>(null);
   const activityTxRefs = useRef(new Map<string, HTMLDivElement>());
-  const [activityFilter, setActivityFilter] = useState<string>("all");
+  const [activityFilter, setActivityFilter] = useState<string>(INITIAL_ROUTE.activityFilter);
+  type RowSel={key:string;slug:string|null;type:string|null;status:string|null;date:string|null;block?:number|null};
+  const initialSel=(kind:string):RowSel|null=>INITIAL_ROUTE.tokenSlug||INITIAL_ROUTE.block?{key:`${kind}:${INITIAL_ROUTE.tokenSlug??INITIAL_ROUTE.block}:${INITIAL_ROUTE.queryType??""}:${INITIAL_ROUTE.queryStatus??""}:${INITIAL_ROUTE.queryDate??""}`,slug:INITIAL_ROUTE.tokenSlug,type:INITIAL_ROUTE.queryType,status:INITIAL_ROUTE.queryStatus,date:INITIAL_ROUTE.queryDate,block:INITIAL_ROUTE.block}:null;
+  const [tradeHistorySel,setTradeHistorySel]=useState<RowSel|null>(INITIAL_ROUTE.tradeHistory?initialSel("history"):null);
+  const [explorerSel,setExplorerSel]=useState<(RowSel&{kind:string})|null>(INITIAL_ROUTE.explorerKind?{...(initialSel(INITIAL_ROUTE.explorerKind)??{key:INITIAL_ROUTE.explorerKind,slug:null,type:null,status:null,date:null}),kind:INITIAL_ROUTE.explorerKind}:null);
+  const [activitySel,setActivitySel]=useState<RowSel|null>(INITIAL_ROUTE.activitySlug?{key:`activity:${INITIAL_ROUTE.activitySlug}:${INITIAL_ROUTE.queryType??""}`,slug:INITIAL_ROUTE.activitySlug,type:INITIAL_ROUTE.queryType,status:INITIAL_ROUTE.queryStatus,date:INITIAL_ROUTE.queryDate}:null);
+  const [walletSel,setWalletSel]=useState<{slug:string;action:string|null}|null>(INITIAL_ROUTE.walletSlug?{slug:INITIAL_ROUTE.walletSlug,action:INITIAL_ROUTE.walletAction}:null);
 
   // Explorer inspector popup: Escape closes it and the page behind
   // stays still while the popup content scrolls inside itself.
   useEffect(() => {
     if (!explorerTokenPopupTicker) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === "Escape") setExplorerTokenPopupTicker(null);
+      if (e.key === "Escape") {setExplorerTokenPopupTicker(null);setExplorerSel(null);}
     };
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -2088,9 +2063,11 @@ export function App() {
       setTradeBidMenuOpen(false);
       setTradeSelectedBidId(null);
     } else if (flow.kind === "transfer") {
+      setWalletSel(null);
       setTransferTo("");
       if (flow.form.coinId) closeWalletAction(Number(flow.form.coinId));
     } else if (flow.kind === "burn") {
+      setWalletSel(null);
       if (flow.form.coinId) closeWalletAction(Number(flow.form.coinId));
     } else if (flow.kind === "send") {
       setSendTo("");
@@ -2160,6 +2137,8 @@ export function App() {
   // View on Explorer tap: Explorer Latest Transactions, search
   // cleared, the pending row focused and framed lime.
   const openPendingExplorer = (pendingId: string) => {
+    const row=pendingTxs.find(r=>r.id===pendingId);
+    if(row) setExplorerSel({key:pendingId,kind:"transactions",slug:slugForTicker(row.ticker),type:row.explorerType.toLowerCase().replace(" ","-"),status:row.status.toLowerCase(),date:new Date(row.at).toISOString().slice(0,10),block:row.block});
     setExplorerSearch("");
     setExplorerFocusTicker(null);
     setExplorerTokenPopupTicker(null);
@@ -2176,6 +2155,8 @@ export function App() {
   // Trade Buy/Sell View on History tap: stay in Trade, scroll
   // the pending row in Trade History into view and frame it.
   const openPendingHistory = (pendingId: string) => {
+    const row=pendingTxs.find(r=>r.id===pendingId);
+    if(row) setTradeHistorySel({key:pendingId,slug:slugForTicker(row.ticker),type:(row.kind==="acceptBid"?"sell":row.kind==="cancelBid"?"cancel-bid":row.kind),status:row.status.toLowerCase(),date:new Date(row.at).toISOString().slice(0,10)});
     setTradeFocusTxId(pendingId);
     setView("trade");
   };
@@ -2189,6 +2170,8 @@ export function App() {
   // Wallet Send View on Activity tap: Activity tab, filter
   // reset to All, the pending row focused and framed lime.
   const openPendingActivity = (pendingId: string) => {
+    const row=pendingTxs.find(r=>r.id===pendingId);
+    if(row) setActivitySel({key:pendingId,slug:slugForTicker(row.ticker),type:row.activityAction.toLowerCase().replace(" ","-"),status:row.status.toLowerCase(),date:new Date(row.at).toISOString().slice(0,10)});
     setActivityFilter("all");
     setActivityFocusTxId(pendingId);
     setView("activity");
@@ -2301,7 +2284,7 @@ export function App() {
             setPendingFlows((prev) =>
               prev.map((f) =>
                 f.key === flow.key
-                  ? { ...f, stage: "view" as const, viewUntil: now + 4_000 }
+                  ? { ...f, stage: "view" as const, viewUntil: now + ((f.kind==="transfer"||f.kind==="burn")?2_000:4_000) }
                   : f,
               ),
             );
@@ -2309,7 +2292,7 @@ export function App() {
         } else if (
           flow.stage === "view" &&
           flow.viewUntil !== null &&
-          due(flow, flow.viewUntil, 4_000)
+          due(flow, flow.viewUntil, (flow.kind==="transfer"||flow.kind==="burn")?2_000:4_000)
         ) {
           const runnerLive =
             flowStartedRef.current.has(flow.pending.id) &&
@@ -2387,71 +2370,57 @@ export function App() {
     const token = routeTokens.find((t) => t.ticker === ticker);
     return tokenSlug(token) ?? (slugTicker(routeSlug) === ticker ? routeSlug : null);
   };
+  const q=(o:Record<string,string|null|undefined>)=>{const x=Object.entries(o).filter(([,v])=>v).map(([k,v])=>`${k}=${encodeURIComponent(v!)}`).join("&");return x?`?${x}`:"";};
   const desiredRoute = (() => {
     switch (view) {
-      case "market": {
-        const slug = slugForTicker(selectedTicker || null);
-        return slug ? `/market/${slug}` : "/market";
-      }
+      case "market": { const slug=slugForTicker(selectedTicker||null); return slug?`/market/${slug}`:"/market"; }
       case "trade": {
-        const slug =
-          slugForTicker(selectedTicker || null) ??
-          tokenSlug(routeTokens[0]);
-        if (tradeMenuOpen && slug) return `/trade/select/${slug}`;
-        return selectedTicker && slug ? `/trade/token/${slug}` : "/trade";
+        const slug=slugForTicker(selectedTicker||null);
+        if (tradeMenuOpen) return slug?`/trade/select/${slug}`:"/trade/select";
+        if (tradeHistorySel?.slug) return `/trade/history/${tradeHistorySel.slug}${q({type:tradeHistorySel.type,status:tradeHistorySel.status,date:tradeHistorySel.date})}`;
+        return slug?`/trade/token/${slug}`:"/trade";
       }
-      case "mint": {
-        const slug = slugForTicker(mintFocusTicker);
-        return slug ? `/mint/token/${slug}` : "/mint";
-      }
+      case "mint": { const slug=slugForTicker(mintFocusTicker); return slug?`/mint/token/${slug}`:"/mint"; }
       case "explorer": {
-        const slug = slugForTicker(explorerTokenPopupTicker);
-        return slug ? `/explorer/token/${slug}` : "/explorer";
+        if (!explorerSel) return "/explorer";
+        if (explorerSel.kind==="block") return `/explorer/block/${explorerSel.block}`;
+        if (explorerSel.kind==="inspect") return `/explorer/inspect/${explorerSel.slug}${q({block:explorerSel.block?String(explorerSel.block):null,status:explorerSel.status})}`;
+        return `/explorer/${explorerSel.kind}/${explorerSel.slug}${q({type:explorerSel.type,status:explorerSel.status,date:explorerSel.date})}`;
       }
-      case "wallet": {
-        return publicRouteAddress
-          ? `/wallet/user/${publicRouteAddress}`
-          : "/wallet";
-      }
+      case "wallet": return publicRouteAddress?`/wallet/user/${publicRouteAddress}${walletSel?`?${walletSel.slug}${walletSel.action?`&action=${walletSel.action}`:""}`:""}`:"/wallet";
       case "activity": {
-        const address = routeAddress ?? vaultCtx?.address;
-        return address ? `/activity/${address}` : "/activity";
+        const address=routeAddress??vaultCtx?.address;
+        if (!address) return "/activity";
+        const base=`/activity/user/${activityFilter}-${address}`;
+        return activitySel?.slug?`${base}?type=${encodeURIComponent(activitySel.type??"")}&${activitySel.slug}&status=${encodeURIComponent(activitySel.status??"")}&date=${encodeURIComponent(activitySel.date??"")}`:base;
       }
-      default:
-        return `/${view}`;
+      default: return `/${view}`;
     }
   })();
   useEffect(() => {
-    const current = parseRoute(window.location.pathname);
-    if (current.oauthCallback || current.notFound) return;
-    const target = `${current.base}${desiredRoute}`;
-    if (window.location.pathname === target) return;
-    // Root replaces to /market; every real screen change pushes,
-    // so Back walks the screens the user actually visited.
-    const atRoot = !ROUTE_VIEWS.some((v) =>
-      window.location.pathname.split("/").includes(v),
-    );
-    if (atRoot) window.history.replaceState(null, "", target);
-    else window.history.pushState(null, "", target);
-  }, [desiredRoute]);
+    const current=parseRoute(window.location.pathname,window.location.search);
+    if (current.oauthCallback||current.notFound) return;
+    const target=`${current.base}${desiredRoute}`;
+    if (`${window.location.pathname}${window.location.search}`===target) return;
+    const atRoot=!ROUTE_VIEWS.some((v)=>window.location.pathname.split("/").includes(v));
+    if (atRoot) window.history.replaceState(null,"",target); else window.history.pushState(null,"",target);
+  },[desiredRoute]);
   useEffect(() => {
-    const onPop = () => {
-      const route = parseRoute(window.location.pathname);
+    const onPop=()=>{
+      const route=parseRoute(window.location.pathname,window.location.search);
       if (route.oauthCallback) return;
-      setNotFound(route.notFound);
-      setView(route.view);
-      setRouteSlug(route.tokenSlug);
-      setRouteAddress(route.address);
-      if (route.ticker) setSelectedTicker(route.ticker);
-      setTradeMenuOpen(route.tradeSelect);
-      setExplorerTokenPopupTicker(
-        route.explorerPopup ? route.ticker : null,
-      );
-      setMintFocusTicker(route.mintToken ? route.ticker : null);
+      setNotFound(route.notFound);setView(route.view);setRouteSlug(route.tokenSlug);setRouteAddress(route.address);
+      setSelectedTicker(route.ticker??"");setTradeMenuOpen(route.tradeSelect);
+      setExplorerTokenPopupTicker(route.explorerPopup?route.ticker:null);
+      setMintFocusTicker(route.mintToken?route.ticker:null);
+      setActivityFilter(route.activityFilter);
+      setTradeHistorySel(route.tradeHistory?{key:`history:${route.tokenSlug}:${route.queryType}`,slug:route.tokenSlug,type:route.queryType,status:route.queryStatus,date:route.queryDate}:null);
+      setExplorerSel(route.explorerKind?{key:`${route.explorerKind}:${route.tokenSlug??route.block}:${route.queryType}`,kind:route.explorerKind,slug:route.tokenSlug,type:route.queryType,status:route.queryStatus,date:route.queryDate,block:route.block}:null);
+      setActivitySel(route.activitySlug?{key:`activity:${route.activitySlug}:${route.queryType}`,slug:route.activitySlug,type:route.queryType,status:route.queryStatus,date:route.queryDate}:null);
+      setWalletSel(route.walletSlug?{slug:route.walletSlug,action:route.walletAction}:null);
     };
-    window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
-  }, []);
+    window.addEventListener("popstate",onPop);return()=>window.removeEventListener("popstate",onPop);
+  },[]);
 
   if (notFound) {
     return (
@@ -2608,7 +2577,7 @@ export function App() {
   const openOffers = data.offers.filter((o) => o.status === "open");
   const unspentCoins = data.coins.filter((c) => c.spentHeight === null);
   const selectedToken =
-    data.tokens.find((t) => t.ticker === selectedTicker) ?? data.tokens[0];
+    data.tokens.find((t) => t.ticker === selectedTicker);
   // Selected token with no inscription coin yet (nobody minted)
   // shows the template inspector list, never another token's coin.
   const inspectorCoin =
@@ -2974,7 +2943,7 @@ export function App() {
                   key={token.id}
                   type="button"
                   aria-label={`Select ${token.ticker}`}
-                  onClick={() => pickToken(token)}
+                  onClick={() => { if(active){setSelectedTicker("");setSelectedCoinId(null);} else pickToken(token); }}
                   className={`block w-full border-b border-[#1d2c44] px-2 py-2.5 text-left ${
                     active ? "bg-[#1c2f4d]" : ""
                   }`}
@@ -3417,8 +3386,8 @@ export function App() {
           const totalPriceMojos = token.mintPriceMojos * quantity;
           const qtyInputId = `mint-qty-${token.ticker}`;
           return (
+            <div key={token.id} onClick={(e)=>{if((e.target as HTMLElement).closest("button,input,a,select"))return;setMintFocusTicker(mintFocusTicker===token.ticker?null:token.ticker);}} className="flex [&>section]:w-full">
             <Panel
-              key={token.id}
               title={token.name}
               right={
                 <button
@@ -3571,6 +3540,7 @@ export function App() {
                 {mintBtnLabel(token.ticker, soldOut)}
               </button>
             </Panel>
+            </div>
           );
         })}
       </div>
@@ -3921,7 +3891,8 @@ export function App() {
         {filtered.map((token) => (
           <div
             key={token.id}
-            className="flex h-[160px] flex-col border border-[#2b3d5a] bg-[#101c2d]"
+            onClick={(e)=>{if((e.target as HTMLElement).closest("button,a"))return;const slug=tokenSlug(token);setWalletSel(slug&&walletSel?.slug===slug?null:slug?{slug,action:null}:null);}}
+            className={`flex h-[160px] cursor-pointer flex-col border bg-[#101c2d] ${walletSel?.slug===tokenSlug(token)?"border-[#d9e96f]":"border-[#2b3d5a]"}`}
           >
             {/* Ticker top-left, top-right nothing. */}
             <div className="flex items-baseline justify-between gap-2 px-3 py-2.5">
@@ -4176,7 +4147,8 @@ export function App() {
                     <div
                       inert={flipped}
                       aria-hidden={flipped}
-                      className="xia-flip-face flex flex-col border border-[#2b3d5a] bg-[#101c2d]"
+                      onClick={(e)=>{if((e.target as HTMLElement).closest("button,a"))return;const slug=`${coin.ticker}-${coin.coinId.replace(/^0x/i,"")}`;setWalletSel(walletSel?.slug===slug?null:{slug,action:null});}}
+                      className={`xia-flip-face flex cursor-pointer flex-col border bg-[#101c2d] ${walletSel?.slug===`${coin.ticker}-${coin.coinId.replace(/^0x/i,"")}`?"border-[#d9e96f]":"border-[#2b3d5a]"}`}
                     >
                       <div className="flex items-baseline justify-between gap-2 px-3 py-2.5">
                         <span className="flex shrink-0 items-baseline gap-2">
@@ -4224,6 +4196,7 @@ export function App() {
                           className="h-10 min-w-0 truncate border border-[#d9e96f] bg-transparent px-1 py-2 font-mono text-sm font-bold text-[#d9e96f]"
                           aria-label={`Transfer ${fmtInt(coin.amount)} ${coin.ticker} lot, coin ${trunc(coin.coinId, 10)}`}
                           onClick={() => {
+                            setWalletSel({slug:`${coin.ticker}-${coin.coinId.replace(/^0x/i,"")}`,action:"transfer"});
                             setTransferShake(false);
                             setWalletAction({
                               coinId: coin.id,
@@ -4265,11 +4238,8 @@ export function App() {
                           className="h-10 min-w-0 truncate border border-[#3a4f6e] bg-transparent px-1 py-2 font-mono text-sm font-bold text-[#93a5bd] transition-colors hover:border-[#93a5bd] hover:text-[#e8eef5]"
                           aria-label={`Burn ${fmtInt(coin.amount)} ${coin.ticker} lot, coin ${trunc(coin.coinId, 10)}`}
                           onClick={() => {
-                            setWalletAction({
-                              coinId: coin.id,
-                              open: true,
-                              kind: "burn",
-                            });
+                            setWalletSel({slug:`${coin.ticker}-${coin.coinId.replace(/^0x/i,"")}`,action:"burn"});
+                            setWalletAction({coinId:coin.id,open:true,kind:"burn"});
                           }}
                         >
                           Burn
@@ -4318,7 +4288,7 @@ export function App() {
                             <button
                               type="button"
                               className="h-11 w-full min-w-0 truncate whitespace-nowrap border border-[#3a4f6e] bg-transparent px-2 font-mono text-sm font-bold text-[#e8eef5]"
-                              onClick={() => closeWalletAction(coin.id)}
+                              onClick={() => {closeWalletAction(coin.id);setWalletSel(prev=>prev?{...prev,action:null}:null);}}
                             >
                               Cancel
                             </button>
@@ -4361,7 +4331,7 @@ export function App() {
                             <button
                               type="button"
                               className="h-11 w-full min-w-0 truncate whitespace-nowrap border border-[#3a4f6e] bg-transparent px-2 font-mono text-sm font-bold text-[#e8eef5]"
-                              onClick={() => closeWalletAction(coin.id)}
+                              onClick={() => {closeWalletAction(coin.id);setWalletSel(prev=>prev?{...prev,action:null}:null);}}
                             >
                               Cancel
                             </button>
@@ -4441,7 +4411,7 @@ export function App() {
               {filteredPublicLots.map((coin)=>{
                 const coinToken = data.tokens.find((t) => t.ticker === coin.ticker);
                 return (
-                <div key={coin.id} className="flex h-[160px] flex-col border border-[#2b3d5a] bg-[#101c2d]">
+                <div key={coin.id} onClick={(e)=>{if((e.target as HTMLElement).closest("button,a"))return;const slug=`${coin.ticker}-${coin.coinId.replace(/^0x/i,"")}`;setWalletSel(walletSel?.slug===slug?null:{slug,action:null});}} className={`flex h-[160px] cursor-pointer flex-col border bg-[#101c2d] ${walletSel?.slug===`${coin.ticker}-${coin.coinId.replace(/^0x/i,"")}`?"border-[#d9e96f]":"border-[#2b3d5a]"}`}>
                   <div className="flex items-baseline justify-between gap-2 px-3 py-2.5">
                     <span className="font-mono text-base font-bold text-[#d9e96f]">{coin.ticker}</span>
                     <span className="font-mono text-base font-bold text-[#e8eef5]">{fmtInt(coin.amount)}</span>
@@ -4735,7 +4705,8 @@ export function App() {
       : data.tokens;
 
     const pickTradeToken = (next: Token) => {
-      pickToken(next);
+      if (selectedTicker===next.ticker) { setSelectedTicker(""); setSelectedCoinId(null); setTradeHistorySel(null); }
+      else pickToken(next);
       setTradeMenuOpen(false);
       setTradeLotMenuOpen(false);
       setTradeTokenSearch("");
@@ -6658,7 +6629,8 @@ export function App() {
                       data-pending-tx={
                         row.key.startsWith("pending-") ? row.key : undefined
                       }
-                      className={`xia-history-grid h-[2.0625rem] border-b border-[#1d2c44] px-2 py-1.5 outline-none last:border-b-0${tradeFocusTxId === row.key ? " xia-explorer-focused" : ""}`}
+                      onClick={(e)=>{if((e.target as HTMLElement).closest("a,button"))return;setTradeHistorySel(tradeHistorySel?.key===row.key?null:{key:row.key,slug:tokenSlug(token),type:row.action.toLowerCase().replace(" ","-"),status:row.status.toLowerCase(),date:row.at?new Date(row.at).toISOString().slice(0,10):null});}}
+                      className={`xia-history-grid h-[2.0625rem] cursor-pointer border-b border-[#1d2c44] px-2 py-1.5 outline-none last:border-b-0${tradeFocusTxId === row.key || tradeHistorySel?.key===row.key ? " xia-explorer-focused" : ""}`}
                     >
                       <span className="whitespace-nowrap text-center font-mono text-sm font-bold text-[#d9e96f]">
                         {row.action}
@@ -7259,7 +7231,8 @@ export function App() {
               {blocks.map((block) => (
                     <div
                       key={block.height}
-                      className={`xia-explorer-block-grid min-h-[2.75rem] border-b border-[#1d2c44] px-2 py-1.5 last:border-b-0${block.height === newBlockHeight ? " xia-block-row-in" : ""}`}
+                      onClick={(e)=>{if((e.target as HTMLElement).closest("a,button"))return;setExplorerSel(explorerSel?.kind==="block"&&explorerSel.block===block.height?null:{key:`block-${block.height}`,kind:"block",slug:null,type:null,status:null,date:null,block:block.height});}}
+                      className={`xia-explorer-block-grid min-h-[2.75rem] cursor-pointer border-b border-[#1d2c44] px-2 py-1.5 last:border-b-0${block.height === newBlockHeight ? " xia-block-row-in" : ""}${explorerSel?.kind==="block"&&explorerSel.block===block.height?" xia-explorer-focused":""}`}
                     >
                       <span className={`${cellCls} font-bold`}>
                         {blockLink(block.height, fmtInt(block.height))}
@@ -7315,7 +7288,8 @@ export function App() {
                       }}
                       tabIndex={row.pendingId ? -1 : undefined}
                       data-pending-tx={row.pendingId}
-                      className={`xia-explorer-tx-grid min-h-[2.75rem] border-b border-[#1d2c44] px-2 py-1.5 outline-none last:border-b-0${row.pendingId && explorerFocusTxId === row.pendingId ? " xia-explorer-focused" : ""}`}
+                      onClick={(e)=>{if((e.target as HTMLElement).closest("a,button"))return;setExplorerSel(explorerSel?.key===row.key?null:{key:row.key,kind:"transactions",slug:tokenSlug(tokenByTicker.get(row.ticker)),type:row.type.toLowerCase().replace(" ","-"),status:row.status.toLowerCase(),date:Number.isFinite(row.at)?new Date(row.at).toISOString().slice(0,10):null,block:row.block});}}
+                      className={`xia-explorer-tx-grid min-h-[2.75rem] cursor-pointer border-b border-[#1d2c44] px-2 py-1.5 outline-none last:border-b-0${(row.pendingId && explorerFocusTxId === row.pendingId) || explorerSel?.key===row.key ? " xia-explorer-focused" : ""}`}
                     >
                       <span className={`${cellCls} font-bold text-[#d9e96f]`}>
                         {row.type}
@@ -7399,16 +7373,15 @@ export function App() {
                         else explorerTokenRefs.current.delete(token.ticker);
                       }}
                       tabIndex={-1}
-                      className={`xia-explorer-token-grid min-h-[2.75rem] w-full border-b border-[#1d2c44] px-2 py-1.5 text-center outline-none last:border-b-0${explorerFocusTicker === token.ticker ? " xia-explorer-focused" : ""}`}
+                      onClick={(e)=>{if((e.target as HTMLElement).closest("a,button"))return;setExplorerSel(explorerSel?.kind==="tokens"&&explorerSel.slug===tokenSlug(token)?null:{key:`tokens-${token.id}`,kind:"tokens",slug:tokenSlug(token),type:null,status:null,date:null,block:token.createdHeight});}}
+                      className={`xia-explorer-token-grid min-h-[2.75rem] w-full cursor-pointer border-b border-[#1d2c44] px-2 py-1.5 text-center outline-none last:border-b-0${explorerFocusTicker === token.ticker || (explorerSel?.kind==="tokens"&&explorerSel.slug===tokenSlug(token)) ? " xia-explorer-focused" : ""}`}
                     >
                       <span className={cellCls}>
                         <button
                           type="button"
                           aria-haspopup="dialog"
                           aria-label={`Open ${token.ticker} inscription inspector`}
-                          onClick={() =>
-                            setExplorerTokenPopupTicker(token.ticker)
-                          }
+                          onClick={() => {setExplorerSel({key:`inspect-${token.id}`,kind:"inspect",slug:tokenSlug(token),type:null,status:"success",date:null,block:token.createdHeight});setExplorerTokenPopupTicker(token.ticker);}}
                           className={`${textBtnCls} font-bold`}
                         >
                           {token.ticker}
@@ -7495,7 +7468,7 @@ export function App() {
         {popupToken && (
           <div
             className="xia-trade-popup-overlay fixed inset-0 z-40 flex items-center justify-center bg-black/70 p-4"
-            onClick={() => setExplorerTokenPopupTicker(null)}
+            onClick={() => {setExplorerTokenPopupTicker(null);setExplorerSel(null);}}
           >
             <div
               role="dialog"
@@ -7511,7 +7484,7 @@ export function App() {
                 <button
                   type="button"
                   aria-label={`Close ${popupToken.ticker} inspector`}
-                  onClick={() => setExplorerTokenPopupTicker(null)}
+                  onClick={() => {setExplorerTokenPopupTicker(null);setExplorerSel(null);}}
                   className="flex h-8 w-8 items-center justify-center border border-[#3a4f6e] font-mono text-sm font-bold text-[#e8eef5]"
                 >
                   ✕
@@ -7820,7 +7793,7 @@ export function App() {
                   }`}
                   aria-label={`Filter activity: ${label}`}
                   aria-pressed={activityFilter === id}
-                  onClick={() => setActivityFilter(id)}
+                  onClick={() => {setActivityFilter(id);setActivitySel(null);}}
                 >
                   {label}
                 </button>
@@ -7867,7 +7840,8 @@ export function App() {
                     tabIndex={row.pendingId ? -1 : undefined}
                     data-pending-tx={row.pendingId}
                     title={row.detail ? `${row.summary} · ${row.detail}` : row.summary}
-                    className={`xia-explorer-tx-grid min-h-[2.75rem] border-b border-[#1d2c44] px-2 py-1.5 outline-none last:border-b-0${row.pendingId && activityFocusTxId === row.pendingId ? " xia-explorer-focused" : ""}`}
+                    onClick={(e)=>{if((e.target as HTMLElement).closest("a,button"))return;setActivitySel(activitySel?.key===row.key?null:{key:row.key,slug:tokenSlug(data.tokens.find(t=>t.ticker===row.ticker)),type:row.action.toLowerCase().replace(" ","-"),status:row.status.toLowerCase(),date:Number.isFinite(row.at)?new Date(row.at).toISOString().slice(0,10):null});}}
+                    className={`xia-explorer-tx-grid min-h-[2.75rem] cursor-pointer border-b border-[#1d2c44] px-2 py-1.5 outline-none last:border-b-0${(row.pendingId && activityFocusTxId === row.pendingId)||activitySel?.key===row.key ? " xia-explorer-focused" : ""}`}
                   >
                     <span className={`${cellCls} font-bold text-[#d9e96f]`}>
                       {row.action.toUpperCase()}
@@ -8000,6 +7974,7 @@ export function App() {
                   setExplorerFocusTxId(null);
                   setTradeFocusTxId(null);
                   setActivityFocusTxId(null);
+                  setSelectedTicker("");setSelectedCoinId(null);setTradeHistorySel(null);setExplorerSel(null);setActivitySel(null);setWalletSel(null);setActivityFilter("all");
                   setRouteAddress(
                     item.id === "wallet" ? ownWalletAddress : null,
                   );
