@@ -174,14 +174,36 @@ type DeployField =
 const MOJOS_PER_XCH = 1_000_000_000_000;
 
 const fmtInt = (n: number) => n.toLocaleString("en-US");
-const fmtTiny = (x: number) =>
-  x.toFixed(12).replace(/0+$/, "").replace(/\.$/, "");
+const SUBSCRIPT_DIGITS = "₀₁₂₃₄₅₆₇₈₉";
+const fmtTiny = (x: number) => {
+  const plain = Math.abs(x)
+    .toFixed(12)
+    .replace(/0+$/, "")
+    .replace(/\.$/, "");
+  if (!(Math.abs(x) > 0 && Math.abs(x) < 0.00001)) return plain;
+  const fraction = plain.split(".")[1] ?? "";
+  const zeros = fraction.match(/^0*/)?.[0].length ?? 0;
+  const rest = fraction.slice(zeros);
+  const subscript = String(zeros)
+    .split("")
+    .map((digit) => SUBSCRIPT_DIGITS[Number(digit)])
+    .join("");
+  return `${x < 0 ? "-" : ""}0.0${subscript}${rest}`;
+};
 const fmtPrice = (x: number) =>
-  x === 0 ? "—" : x > 0 && x < 0.00005 ? fmtTiny(x) : x.toFixed(x >= 1 ? 3 : 4);
+  x === 0
+    ? "—"
+    : Math.abs(x) < 0.00005
+      ? fmtTiny(x)
+      : x.toFixed(x >= 1 ? 3 : 4);
 // Volume keeps enough precision that a real 0.001 XCH sale never
 // rounds away to 0.00.
 const fmtVolume = (x: number) =>
-  x > 0 && x < 0.00005 ? fmtTiny(x) : x > 0 && x < 0.01 ? x.toFixed(4) : x.toFixed(2);
+  Math.abs(x) > 0 && Math.abs(x) < 0.00005
+    ? fmtTiny(x)
+    : x > 0 && x < 0.01
+      ? x.toFixed(4)
+      : x.toFixed(2);
 // Value column (Trade History, Explorer Latest Transactions,
 // Activity): the XCH paid/listed on Buy and Sell rows, and on
 // Mint rows the total mint price paid (quantity x mint price).
@@ -189,11 +211,7 @@ const fmtVolume = (x: number) =>
 // its XCH is already in Amount. A tiny paid value that would
 // round to 0.0000 keeps its full mojo precision instead.
 const fmtValue = (x: number | null) =>
-  x === null
-    ? "-"
-    : x > 0 && x < 0.00005
-      ? `${x.toFixed(12).replace(/0+$/, "").replace(/\.$/, "")} XCH`
-      : `${fmtPrice(x)} XCH`;
+  x === null ? "-" : `${fmtPrice(x)} XCH`;
 // Mint row Value from the token's mint price: total paid for
 // `quantity` lots, or null ("-") when the mint is free.
 const mintValueXch = (mintPriceMojos: number, quantity = 1) =>
@@ -218,8 +236,12 @@ const fmtXch = (mojos: number) => {
 // trimmed (0.001 XCH, not 0.001000000000). 0 reads Free.
 const fmtXchTrim = (mojos: number) =>
   fmtXch(mojos).replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
+const fmtXchTrimUi = (mojos: number) =>
+  mojos !== 0 && Math.abs(mojos) < MOJOS_PER_XCH / 100000
+    ? fmtTiny(mojos / MOJOS_PER_XCH)
+    : fmtXchTrim(mojos);
 const fmtMintPrice = (mojos: number) =>
-  mojos === 0 ? "Free" : `${fmtXchTrim(mojos)} XCH`;
+  mojos === 0 ? "Free" : `${fmtXchTrimUi(mojos)} XCH`;
 const trunc = (s: string, head = 14) =>
   s.length > head + 7 ? `${s.slice(0, head)}…${s.slice(-6)}` : s;
 // Buyer and seller always show their short xch address,
@@ -3317,7 +3339,7 @@ export function App() {
                       "Total",
                       token.mintPriceMojos === 0
                         ? "Free"
-                        : `${fmtInt(quantity)} × ${fmtXchTrim(token.mintPriceMojos)} = ${fmtXchTrim(totalPriceMojos)} XCH`,
+                        : `${fmtInt(quantity)} × ${fmtXchTrimUi(token.mintPriceMojos)} = ${fmtXchTrimUi(totalPriceMojos)} XCH`,
                     ],
                     [
                       "You Receive",
@@ -5094,7 +5116,7 @@ export function App() {
                     </button>
                   </span>
                 </div>
-                {detailRow("Wallet", `${balanceXch.toFixed(4)} XCH`)}
+                {detailRow("Wallet", `${balanceXch > 0 && balanceXch < 0.00005 ? fmtTiny(balanceXch) : balanceXch.toFixed(4)} XCH`)}
             </div>
             )}
             <div className="mt-auto pt-3">
@@ -6232,7 +6254,7 @@ export function App() {
                       >
                         {token.mintPriceMojos === 0
                           ? "-"
-                          : `${fmtXchTrim(token.mintPriceMojos)} XCH`}
+                          : `${fmtXchTrimUi(token.mintPriceMojos)} XCH`}
                       </span>
                       <span className={cellCls}>
                         <button
@@ -6382,7 +6404,7 @@ export function App() {
     };
     for (const offer of data.offers) {
       const amount = `${fmtInt(offer.amount)} ${offer.ticker}`;
-      const price = `${Number(offer.priceXch.toFixed(6))} XCH`;
+      const price = `${fmtPrice(offer.priceXch)} XCH`;
       const historyAt = Date.parse(offer.historyAt);
       if (offer.isMine) {
         pushRow({
