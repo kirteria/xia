@@ -1070,15 +1070,35 @@ function HeaderBrand() {
   );
 }
 
+// Exact copy of the static NOT FOUND logo in public/404.html
+// (.brand / .logo / .logo .x / .title): same font stack, 36px,
+// weight 700, line-height 1, gap 8px, and the same transforms.
+// In 404.html .logo is an inline span, so its translateY does
+// not apply and the braces stay on the title baseline while
+// only the inner X (inline-block) shifts down .075em. Keep this
+// markup identical to 404.html; do not "fix" it with Tailwind
+// translate utilities, which made Loading render differently.
 function LoadingBrand() {
   return (
-    <div className="flex items-center gap-2">
-      <span className="inline-block -translate-y-[0.075em] font-mono text-4xl font-bold leading-none text-[#d9e96f]">
+    <div
+      style={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 8,
+        fontFamily:
+          'ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono","Courier New",monospace',
+        fontSize: 36,
+        fontWeight: 700,
+        lineHeight: 1,
+      }}
+    >
+      <span style={{ color: "#d9e96f", transform: "translateY(-.075em)" }}>
         {"{"}
-        <span className="inline-block translate-y-[0.075em]">X</span>
+        <span style={{ display: "inline-block", transform: "translateY(.075em)" }}>X</span>
         {"}"}
       </span>
-      <span className="font-mono text-4xl font-bold leading-none text-[#e8eef5]">XIA</span>
+      <span style={{ color: "#e8eef5" }}>XIA</span>
     </div>
   );
 }
@@ -1103,7 +1123,14 @@ function StatusScreen({
         <div className="xia-splash-in flex flex-col items-center">
           {/* Full one line centered as a whole:
               {X} XIA | STATUS */}
-          <h1 className="flex origin-center scale-[min(1,calc((100vw-1.5rem)/372px))] items-center justify-center">
+          {/* Loading (no status) renders the logo unscaled,
+              exactly like static 404.html. Only the wider
+              status line scales down to fit small screens. */}
+          <h1
+            className={`flex origin-center items-center justify-center ${
+              status ? "scale-[min(1,calc((100vw-1.5rem)/372px))]" : ""
+            }`}
+          >
             <LoadingBrand />
             {status ? (
               <span className="ml-3 flex items-center gap-3 whitespace-nowrap">
