@@ -3493,7 +3493,7 @@ export function App() {
                       "Total",
                       token.mintPriceMojos === 0
                         ? "Free"
-                        : `${fmtInt(quantity)} × ${fmtXchTrimUi(token.mintPriceMojos)} = ${fmtXchTrimUi(totalPriceMojos)} XCH`,
+                        : `${fmtXchTrimUi(totalPriceMojos)} XCH`,
                     ],
                     [
                       "You Receive",
