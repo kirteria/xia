@@ -40,10 +40,10 @@
   --space-accent: var(--accent);
 }
 
-body {
-  background: var(--bg);
-  color: var(--text);
-}
+html, body, #root { width: 100%; height: 100%; }
+body { background: var(--bg); color: var(--text); overflow: hidden; }
+.xia-main > * { flex: 1 0 auto; min-height: 100%; }
+@media (min-width: 1800px) { .xia-main, .xia-shell header > div { padding-left: 2rem; padding-right: 2rem; } }
 
 ::selection {
   background: #d9e96f;
@@ -157,22 +157,11 @@ body {
    screen instead of pushing the column into a scroll. Mobile
    stacks it under the list at natural height with a fixed-height
    chart. */
-.xia-market-list {
-  height: calc(100dvh - 21.625rem);
-  min-height: 20rem;
-  overflow-y: auto;
-}
-.xia-chart-svg {
-  height: 9rem;
-}
+.xia-market-list { flex: 1 1 auto; min-height: 20rem; overflow-y: auto; }
+.xia-chart-svg { height: clamp(9rem, 28dvh, 24rem); }
 @media (min-width: 1024px) {
-  .xia-market-list {
-    height: calc(100dvh - 19.625rem);
-  }
-  .xia-market-side {
-    height: calc(100dvh - 12.875rem);
-    overflow: hidden;
-  }
+  .xia-market-list { min-height: 0; }
+  .xia-market-side { min-height: 0; overflow: hidden; }
   .xia-market-side > :not(.xia-market-chart-panel) {
     flex: none;
   }
@@ -212,16 +201,7 @@ body {
    of stretching the box or the page. Desktop subtracts less
    because the nav is one row there and the box sits beside the
    deploy form. */
-.xia-json-box {
-  height: calc(100dvh - 19.125rem);
-  min-height: 17rem;
-  overflow-y: auto;
-}
-@media (min-width: 1024px) {
-  .xia-json-box {
-    height: calc(100dvh - 17.125rem);
-  }
-}
+.xia-json-box { flex: 1 1 auto; min-height: 17rem; overflow-y: auto; } @media (min-width:1024px){.xia-json-box{min-height:0}}
 /* Footer box: 3rem plus the bottom safe-area inset, with the
    status bar (indexer dot left, gas estimate right, center
    empty) centered in the whole box (not pushed to the top by
@@ -373,23 +353,23 @@ body {
    always fills the screen. */
 .xia-select-token-popup,
 .xia-inspector-popup {
-  max-width: 28rem;
-  height: min(30.8125rem, calc(100dvh - 2rem));
-  max-height: calc(100dvh - 2rem);
+  width: min(28rem, calc(100vw - 1.5rem));
+  max-width: calc(100vw - 1.5rem);
+  height: min(calc(100dvh - 1.5rem), max(30.8125rem, calc(100dvh - 4rem)));
+  max-height: calc(100dvh - 1.5rem);
 }
 .xia-select-token-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-auto-rows: max-content;
+  grid-auto-rows: minmax(4.25rem, 1fr);
   gap: 0.5rem;
 }
-.xia-select-token-list > button {
-  height: 4.25rem;
-}
+.xia-select-token-list > button { min-height: 4.25rem; height: auto; }
 @media (min-width: 768px) {
   .xia-select-token-popup,
   .xia-inspector-popup {
-    max-width: 48rem;
+    width: min(64rem, calc(100vw - 3rem));
+    max-width: calc(100vw - 3rem);
   }
   .xia-select-token-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -401,9 +381,7 @@ body {
    size as Select Token, no blank strip and no partial sixth
    line. Card content is centered, so the extra height reads as
    padding. */
-.xia-select-token-list.xia-select-lot-list > button {
-  height: 4.825rem;
-}
+.xia-select-token-list.xia-select-lot-list > button { min-height: 4.825rem; }
 
 /* Inscription Inspector popup (Explorer Latest Tokens ticker):
    same box size as Select Token above, and that box NEVER
@@ -455,14 +433,7 @@ body {
    expanding a same-price group never resizes the box. An empty
    side keeps the same locked height with its placeholder text
    centered in the box. */
-.xia-book-list {
-  height: calc(5 * 2.75rem);
-}
-@media (min-width: 768px) {
-  .xia-book-list {
-    height: calc(7 * 2.75rem);
-  }
-}
+.xia-book-list { flex: 1 1 auto; min-height: calc(5 * 2.75rem); }
 /* Trade History grid, same style as the order book: header titles
    and values centered in their column. Columns are fluid with a
    minimum each, so the table always fills the panel width and the
@@ -487,15 +458,7 @@ body {
    the height is exactly that many rows, no partial row. The
    box keeps that size even when empty or with fewer rows, so
    the empty-state text centers in the same box. */
-.xia-trade-history-list {
-  height: calc(6 * 2.0625rem);
-  overflow-y: auto;
-}
-@media (min-width: 1024px) {
-  .xia-trade-history-list {
-    height: calc(10 * 2.0625rem);
-  }
-}
+.xia-trade-history-list { flex: 1 1 auto; min-height: calc(6 * 2.0625rem); overflow-y: auto; }
 /* Mint card auto-focused from Market's Mint (ticker) button, and
    Latest Tokens row auto-focused from a Mint card's Explorer
    text: lime frame so the focused token is visible on touch too,
@@ -556,7 +519,8 @@ body {
    + 5 rows of 2.75rem on mobile, 7 on desktop. One scroller
    for header and values together, both directions. */
 .xia-explorer-list {
-  height: calc(1.375rem + 5 * 2.75rem);
+  flex: 1 1 auto;
+  min-height: calc(1.375rem + 5 * 2.75rem);
   overflow: auto;
   container-type: inline-size;
 }
@@ -564,16 +528,10 @@ body {
   position: sticky;
   left: 0;
   width: 100cqw;
-  height: calc(5 * 2.75rem);
+  min-height: calc(5 * 2.75rem);
+  height: calc(100% - 1.375rem);
 }
-@media (min-width: 768px) {
-  .xia-explorer-list {
-    height: calc(1.375rem + 7 * 2.75rem);
-  }
-  .xia-explorer-empty {
-    height: calc(7 * 2.75rem);
-  }
-}
+
 /* Inscription lot card flip: Transfer turns the same box over to its
    form instead of opening a panel under the list. */
 .xia-flip {

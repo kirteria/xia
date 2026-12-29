@@ -2995,7 +2995,7 @@ export function App() {
         className="flex min-h-0 flex-col lg:col-span-7"
         bodyClassName="flex min-h-0 flex-1 flex-col"
       >
-        <form onSubmit={submitDeploy} noValidate className="flex flex-1 flex-col gap-3">
+        <form onSubmit={submitDeploy} noValidate className="flex min-h-0 flex-1 flex-col justify-between gap-3">
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label className={labelCls} htmlFor="deploy-ticker">Ticker</label>
@@ -3260,7 +3260,7 @@ export function App() {
           </div>
         </Panel>
       ) : (
-      <div className="grid flex-1 content-start gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+      <div className="grid min-h-0 flex-1 auto-rows-[minmax(23rem,auto)] content-start gap-3 overflow-y-auto pr-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 min-[2200px]:grid-cols-5">
         {data.tokens.map((token) => {
           const soldOut = token.mintedLots >= token.maxLots;
           const mintedPct = pct(token.mintedLots, token.maxLots);
@@ -3876,7 +3876,7 @@ export function App() {
             </p>
           </div>
         ) : (
-          <div className="grid min-h-[20rem] flex-1 content-start gap-2 overflow-y-auto pr-1 md:grid-cols-2 xl:grid-cols-3 lg:min-h-0">
+          <div className="grid min-h-[20rem] flex-1 content-start gap-2 overflow-y-auto pr-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 min-[2200px]:grid-cols-5 lg:min-h-0">
             {filteredLots.map((coin) => {
               const listedOffer = openOffers.find((o) => o.coinDbId === coin.id);
               const listed = listedOffer !== undefined;
@@ -4138,7 +4138,7 @@ export function App() {
           {lots.length===0 ? (
             <div className="flex min-h-[20rem] flex-1 items-center justify-center font-mono text-sm text-[#93a5bd]">No inscription lots.</div>
           ) : (
-            <div className="grid min-h-[20rem] flex-1 content-start gap-2 overflow-y-auto pr-1 md:grid-cols-2 xl:grid-cols-3 lg:min-h-0">
+            <div className="grid min-h-[20rem] flex-1 content-start gap-2 overflow-y-auto pr-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 min-[2200px]:grid-cols-5 lg:min-h-0">
               {lots.map((coin)=>(
                 <div key={coin.id} className="flex h-[160px] flex-col border border-[#2b3d5a] bg-[#101c2d]">
                   <div className="flex items-baseline justify-between gap-2 px-3 py-2.5">
@@ -4906,9 +4906,9 @@ export function App() {
             the middle of that box, never rows of "-". The book scrolls
             left/right when the columns do not fit. All lime, no
             red/green. */}
-        <Panel title="Order Book">
-          <div className="overflow-x-auto">
-            <div className="min-w-[21rem]">
+        <Panel title="Order Book" className="flex min-h-[24rem] flex-1 flex-col" bodyClassName="flex min-h-0 flex-1 flex-col">
+          <div className="flex min-h-0 flex-1 overflow-x-auto">
+            <div className="flex min-w-[21rem] flex-1 flex-col">
               <div className="xia-book-grid border-b border-[#2b3d5a] px-2 pb-1.5 text-center font-mono text-[9px] tracking-tight text-[#93a5bd] sm:text-[11px]">
                 <span className="whitespace-nowrap">Price (XCH)</span>
                 <span className="whitespace-nowrap">
@@ -5121,10 +5121,10 @@ export function App() {
             shows the original empty state instead: its text
             centered in the middle of the same-size box, button
             still pinned at the bottom, disabled. */}
-        <div className="grid gap-3 md:grid-cols-2">
+        <div className="grid min-h-[23rem] flex-1 gap-3 md:grid-cols-2">
           <Panel
             title="Buy"
-            className="flex h-[23rem] flex-col"
+            className="flex h-full min-h-[23rem] flex-col"
             bodyClassName="flex min-h-0 flex-1 flex-col"
             right={
               <span className="font-mono text-[11px] text-[#93a5bd]">
@@ -5264,7 +5264,7 @@ export function App() {
 
           <Panel
             title="Sell"
-            className="flex h-[23rem] flex-col"
+            className="flex h-full min-h-[23rem] flex-col"
             bodyClassName="flex min-h-0 flex-1 flex-col"
             right={
               <span className="font-mono text-[11px] text-[#93a5bd]">
@@ -5576,11 +5576,11 @@ export function App() {
             state keeps that same box with its text centered, so
             the panel never shrinks; rows are locked to 2.0625rem
             so no partial row peeks. */}
-        <Panel title="Trade History">
+        <Panel title="Trade History" className="flex min-h-[16rem] flex-1 flex-col" bodyClassName="flex min-h-0 flex-1 flex-col">
           {history.length === 0 ? (
             <>
-            <div className="overflow-x-auto">
-              <div className="min-w-[66rem]">
+            <div className="flex min-h-0 flex-1 overflow-x-auto">
+              <div className="flex min-w-[66rem] flex-1 flex-col">
                 <div className="xia-history-grid border-b border-[#2b3d5a] px-2 pb-1.5 text-center font-mono text-[9px] tracking-tight text-[#93a5bd] sm:text-[11px]">
                   <span className="whitespace-nowrap">Action</span>
                   <span className="whitespace-nowrap">Ticker</span>
@@ -5604,8 +5604,8 @@ export function App() {
             </div>
             </>
           ) : (
-            <div className="overflow-x-auto">
-              <div className="min-w-[66rem]">
+            <div className="flex min-h-0 flex-1 overflow-x-auto">
+              <div className="flex min-w-[66rem] flex-1 flex-col">
                 <div className="xia-history-grid border-b border-[#2b3d5a] px-2 pb-1.5 text-center font-mono text-[9px] tracking-tight text-[#93a5bd] sm:text-[11px]">
                   <span className="whitespace-nowrap">Action</span>
                   <span className="whitespace-nowrap">Ticker</span>
@@ -6158,7 +6158,7 @@ export function App() {
           </Panel>
         )}
 
-        <Panel title="Latest Block">
+        <Panel title="Latest Block" className="flex min-h-[17rem] flex-1 flex-col" bodyClassName="flex min-h-0 flex-1 flex-col">
           {/* Locked same-size box: header and values are one table
               in one scroller and scroll together inside it,
               up/down and sideways. The empty text centers in the
@@ -6207,7 +6207,7 @@ export function App() {
           </div>
         </Panel>
 
-        <Panel title="Latest Transactions">
+        <Panel title="Latest Transactions" className="flex min-h-[17rem] flex-1 flex-col" bodyClassName="flex min-h-0 flex-1 flex-col">
           <div className="xia-explorer-list">
             <div className="min-w-[58rem]">
               <div className={`xia-explorer-tx-grid ${headCls}`}>
@@ -6293,7 +6293,7 @@ export function App() {
           </div>
         </Panel>
 
-        <Panel title="Latest Tokens">
+        <Panel title="Latest Tokens" className="flex min-h-[17rem] flex-1 flex-col" bodyClassName="flex min-h-0 flex-1 flex-col">
           <div className="xia-explorer-list">
             <div className="min-w-[68rem]">
               <div className={`xia-explorer-token-grid ${headCls}`}>
@@ -6864,7 +6864,7 @@ export function App() {
   // width and height on mobile and desktop alike. No centered
   // shrink — only popups sit centered over the page.
   return (
-    <div className="flex min-h-dvh w-full flex-col bg-[#000000] text-[#e8eef5]">
+    <div className="xia-shell flex h-dvh w-full flex-col overflow-hidden bg-[#000000] text-[#e8eef5]">
       <header className="sticky top-0 z-10 border-b border-[#2b3d5a] bg-[#000000]/95 pt-safe backdrop-blur">
         <div className="w-full px-3 pt-3 lg:px-6">
           {/* The wallet button is exactly as tall as the brand
@@ -6922,7 +6922,7 @@ export function App() {
         </div>
       </header>
 
-      <main className="flex w-full flex-1 flex-col px-3 pb-6 pt-3 lg:px-6">
+      <main className="xia-main flex min-h-0 w-full flex-1 flex-col overflow-y-auto px-3 pb-3 pt-3 lg:px-6 lg:pb-4">
         {(notice || error) && (
           <div
             role="status"
