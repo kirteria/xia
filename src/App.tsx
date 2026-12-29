@@ -1243,7 +1243,9 @@ export function App() {
   // without Connect. Derive it from the pathname too, so a
   // direct load (or tapping the Wallet tab while already on
   // that URL, which clears routeAddress) can never fall back
-  // to the locked screen. Plain /wallet stays locked.
+  // to the locked screen. Plain /wallet (the Wallet tab
+  // itself) shows the TEST4 deployer mock preview instead of
+  // the locked screen, until a real wallet connects.
   const pathnameRoute =
     typeof window === "undefined"
       ? INITIAL_ROUTE
@@ -4099,8 +4101,8 @@ export function App() {
   // Public wallet: same Wallet layout, read-only. No Send,
   // Transfer, Burn or Sell. Mock lots only for TEST4 deployer
   // preview when that address currently holds none.
-  const renderPublicWallet = () => {
-    const address = publicRouteAddress ?? "";
+  const renderPublicWallet = (mockAddress?: string) => {
+    const address = publicRouteAddress ?? mockAddress ?? "";
     const realLots = data.coins.filter((c) => c.ownerAddress === address && c.spentHeight === null);
     const isMock = address === MOCK_ADDRESS && realLots.length === 0;
     const token = data.tokens[0];
@@ -6937,7 +6939,7 @@ export function App() {
         {view === "deploy" && renderDeploy()}
         {view === "explorer" && renderExplorer()}
         {view === "wallet" &&
-          (publicRouteAddress ? renderPublicWallet() : walletConnected ? renderWallet() : renderLocked("Wallet"))}
+          (publicRouteAddress ? renderPublicWallet() : walletConnected ? renderWallet() : renderPublicWallet(MOCK_ADDRESS))}
         {view === "address" && renderPublicWallet()}
         {view === "activity" &&
           (walletConnected ? renderActivity() : renderLocked("Activity"))}
