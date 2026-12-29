@@ -1048,11 +1048,16 @@ function Brand({ large = false }: { large?: boolean }) {
   const size = large ? "text-4xl" : "text-3xl";
   return (
     <div className="flex items-center gap-2">
-      {/* Original text logo, original size: plain {X} on one
-          baseline, so the X keeps its natural centered height
-          between the braces in header and loading screens. */}
-      <span className={`font-mono ${size} font-bold leading-none text-[#d9e96f]`}>
-        {"{X}"}
+      {/* Brace glyphs sit ~0.075em lower than cap letters in
+          mono fonts (measured ink centers), so shift the braces
+          up and the X back down: X stays on the XIA title
+          baseline/center, braces center on the X. */}
+      <span
+        className={`inline-block -translate-y-[0.075em] font-mono ${size} font-bold leading-none text-[#d9e96f]`}
+      >
+        {"{"}
+        <span className="inline-block translate-y-[0.075em]">X</span>
+        {"}"}
       </span>
       <span className={`font-mono ${size} font-bold leading-none text-[#e8eef5]`}>XIA</span>
     </div>
