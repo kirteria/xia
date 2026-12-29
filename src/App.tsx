@@ -1475,9 +1475,10 @@ export function App() {
   });
   useEffect(() => { setFeeMojos(feeEstimate.data?.feeMojos); }, [feeEstimate.data?.feeMojos]);
   // Footer Indexing... pulse: a new block or a gas fee change
-  // flips the footer to blinking Indexing... for a short beat,
-  // then it settles back to Indexed (a pending action keeps it
-  // blinking the whole time — see the footer status below).
+  // flips the footer to Indexing... with a blinking dot for a
+  // short beat, then it settles back to Indexed (a pending
+  // action keeps it there the whole time — see footer below).
+  // Only the dot blinks; the text stays steady.
   const [indexingPulse, setIndexingPulse] = useState(false);
   const indexingPulseTimerRef = useRef<number | null>(null);
   const pulseIndexing = () => {
@@ -4056,8 +4057,10 @@ export function App() {
             )}
             <div className="min-w-0 border border-[#1d2c44] px-2 py-1.5">
               <div className="min-h-[30px] text-[11px] leading-[15px] text-[#93a5bd]">Last Activity</div>
+              {/* Scrollable, so never auto-shorten: clip the
+                  global ellipsis rule, full text scrolls. */}
               <div
-                className="overflow-x-auto whitespace-nowrap font-bold text-[#e8eef5] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                className="overflow-x-auto whitespace-nowrap font-bold text-[#e8eef5] [scrollbar-width:none] [text-overflow:clip] [&::-webkit-scrollbar]:hidden"
                 title={lastActivity}
                 tabIndex={0}
                 aria-label={`Last activity: ${lastActivity}`}
@@ -4409,7 +4412,9 @@ export function App() {
               {[["Inscription Lots",String(lots.length)],["Locked in Lots",`${lots.length} Mojo`],["Offers",String(offers.length)],["Last Activity",last]].map(([k,v])=>(
                 <div key={k} className="min-w-0 border border-[#1d2c44] px-2 py-1.5">
                   <div className="min-h-[30px] text-[11px] leading-[15px] text-[#93a5bd]">{k}</div>
-                  <div className="overflow-x-auto whitespace-nowrap font-bold text-[#e8eef5] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">{v}</div>
+                  {/* Last Activity scrolls in full, never
+                      auto-shortened with an ellipsis. */}
+                  <div className={`overflow-x-auto whitespace-nowrap font-bold text-[#e8eef5] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden${k==="Last Activity"?" [text-overflow:clip]":""}`}>{v}</div>
                 </div>))}
             </div>
           </Panel>
@@ -7930,10 +7935,11 @@ export function App() {
     );
   };
 
-  // Footer indexer status (Master): blinking dot + Indexing...
-  // when a new block appears, when the gas fee changes, and
-  // while any mint/deploy/buy/sell/burn/etc action sits in
-  // Pending status; steady dot + Indexed otherwise.
+  // Footer indexer status (Master): blinking dot + steady
+  // Indexing... text when a new block appears, when the gas
+  // fee changes, and while any mint/deploy/buy/sell/burn/etc
+  // action sits in Pending status; steady dot + Indexed
+  // otherwise.
   const indexing =
     !data.indexer.ok ||
     indexingPulse ||
@@ -8053,9 +8059,8 @@ export function App() {
               indexing ? " xia-dot-blink" : ""
             }`}
           />
-          <span className={indexing ? "xia-dot-blink" : undefined}>
-            {indexing ? "Indexing..." : "Indexed"}
-          </span>
+          {/* Only the dot blinks; the text stays steady. */}
+          <span>{indexing ? "Indexing..." : "Indexed"}</span>
         </p>
         <p className="min-w-0 whitespace-nowrap text-[#93a5bd]">
           Gas{" "}
