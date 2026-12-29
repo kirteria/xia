@@ -82,7 +82,8 @@ async function cacheGet(env:Env,key:string){try{const r=await env.DB.prepare("SE
 async function cacheSet(env:Env,key:string,value:unknown){try{await env.DB.prepare("INSERT INTO cache(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(key,JSON.stringify(value),Date.now()).run()}catch{}}
 let refreshing:Promise<unknown>|null=null;
 async function refreshState(env:Env){if(!refreshing)refreshing=runAction(env,"getState",{}).then(async v=>{await cacheSet(env,"state",v);return v}).finally(()=>refreshing=null);return refreshing}
-async function cachedState(env:Env,ctx?:ExecutionContext):Promise<State>{const c=await cacheGet(env,"state");if(c){if(c.age>60000&&ctx)ctx.waitUntil(refreshState(env).catch(()=>{}));return c.value as State}return await refreshState(env) as State}
+async function peak(env:Env){const base=(env.COINSET_API??"").trim().replace(/\/+$/,"");if(!base)return null;try{const r=await fetch(`${base}/get_blockchain_state`,{method:"POST",headers:{"content-type":"application/json"},body:"{}",signal:AbortSignal.timeout(10000)});if(!r.ok)return null;const j:any=await r.json();const pk=j?.blockchain_state?.peak;return pk&&typeof pk.height==="number"?{height:pk.height,headerHash:typeof pk.header_hash==="string"?pk.header_hash:null,timestamp:typeof pk.timestamp==="number"?pk.timestamp:null,prevTxHeight:typeof pk.prev_transaction_block_height==="number"?pk.prev_transaction_block_height:null}:null}catch{return null}}
+async function cachedState(env:Env,ctx?:ExecutionContext):Promise<State>{const c=await cacheGet(env,"state");let state:State;if(c){if(c.age>10000&&ctx)ctx.waitUntil(refreshState(env).catch(()=>{}));state=c.value as State}else state=await refreshState(env) as State;const pk=await peak(env);if(pk&&pk.height>state.height)return {...state,height:pk.height};return state}
 async function cachedAction(env:Env,ctx:ExecutionContext|undefined,key:string,name:string,args:unknown,ttl:number){const c=await cacheGet(env,key);const refresh=async()=>{const v=await runAction(env,name,args);await cacheSet(env,key,v);return v};if(c){if(c.age>ttl&&ctx)ctx.waitUntil(refresh().catch(()=>{}));return c.value}return refresh()}
 type State = Awaited<ReturnType<typeof Actions.getState.handler>>;
 type Token = State["tokens"][number];
@@ -313,10 +314,10 @@ export default {
       // Frontend endpoints (D1 cache, stale-while-revalidate)
       if (path === "/api/state") return json(await cachedState(env,ctx),200,origin);
       if (path === "/api/price") return json(await cachedAction(env,ctx,"price","getChiaPrice",{},60000),200,origin);
-      if (path === "/api/fee") return json(await cachedAction(env,ctx,"fee","getFeeEstimate",{},60000),200,origin);
+      if (path === "/api/fee") return json(await cachedAction(env,ctx,"fee","getFeeEstimate",{},15000),200,origin);
       if (path === "/api/block-records" && request.method === "POST") {
         const args:any=await request.json(); const key="blocks:"+(args.heights||[]).join(",");
-        return json(await cachedAction(env,ctx,key,"getBlockRecords",args,300000),200,origin);
+        return json(await runAction(env,"getBlockRecords",args),200,origin);
       }
       const actionMatch = /^\/api\/actions\/([A-Za-z]+)$/.exec(path);
       if (actionMatch && request.method === "POST") {
@@ -371,21 +372,14 @@ export default {
           origin,
         );
       if (path === "/api/blocks/latest") {
-        const records = (await cachedAction(env,ctx,"blocks:"+state.height,"getBlockRecords",{heights:state.height>0?[state.height]:[]},300000)) as { records: { height: number; headerHash: string | null; timestamp: number | null }[] };
-        const record = records.records[0];
-        return json(
-          {
-            height: state.height,
-            header_hash: record?.headerHash ?? null,
-            timestamp: record?.timestamp ?? null,
-            date: record?.timestamp ? new Date(record.timestamp*1000).toISOString() : null,
-            inscriptions: state.coins.filter(
-              (c) => c.createdHeight === state.height,
-            ).length,
-          },
-          200,
-          origin,
-        );
+        const pk = await peak(env);
+        const height = pk?.height ?? state.height;
+        let timestamp = pk?.timestamp ?? null;
+        if (timestamp === null && height > 0) {
+          const records = (await runAction(env,"getBlockRecords",{heights:[height]})) as { records: { timestamp: number | null }[] };
+          timestamp = records.records[0]?.timestamp ?? null;
+        }
+        return json({height,header_hash:pk?.headerHash ?? null,timestamp,date:timestamp?new Date(timestamp*1000).toISOString():null,inscriptions:state.coins.filter(c=>c.createdHeight===height).length},200,origin);
       }
       const lotsMatch = /^\/api\/wallets\/([^/]+)\/lots$/.exec(path);
       if (lotsMatch) {

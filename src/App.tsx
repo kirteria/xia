@@ -13,6 +13,7 @@ import { api, type ApiResponse } from "./api";
 import { DocsSection } from "./Docs";
 import {
   FEE as CLOUD_FEE,
+  setFeeMojos,
   addressToPh,
   cloudBurn,
   cloudBuy,
@@ -221,7 +222,7 @@ const mintValueXch = (mintPriceMojos: number, quantity = 1) =>
 // Footer gas: fee estimate in XCH to 4 decimals (Gas 0.0001 XCH),
 // a dash until the estimate loads or if the source is unreachable.
 const fmtGas = (mojos: number | null | undefined) =>
-  mojos == null ? "—" : (mojos / MOJOS_PER_XCH).toFixed(4);
+  mojos == null ? "—" : fmtPrice(Math.max(mojos, 100000000) / MOJOS_PER_XCH);
 // Full mojo precision: 1 XCH = 1,000,000,000,000 mojos, so balances
 // always show 12 decimal places and 1 mojo reads 0.000000000001.
 // Integer math only, so the last mojo digit is never rounded away.
@@ -1154,7 +1155,7 @@ export function App() {
   const state = useQuery({
     queryKey: ["state"],
     queryFn: () => api.getState({}),
-    refetchInterval: 20_000,
+    refetchInterval: 10_000,
   });
 
   // First-loading splash: the bar fills ONCE, smooth left to right,
@@ -1377,9 +1378,10 @@ export function App() {
   const feeEstimate = useQuery({
     queryKey: ["fee-estimate"],
     queryFn: () => api.getFeeEstimate({}),
-    staleTime: 60_000,
-    refetchInterval: 60_000,
+    staleTime: 15_000,
+    refetchInterval: 15_000,
   });
+  useEffect(() => { setFeeMojos(feeEstimate.data?.feeMojos); }, [feeEstimate.data?.feeMojos]);
   // Real header hash + timestamp for the Explorer blocks, from
   // Coinset through the server action, refreshed in the
   // background on every tab as the peak moves. Heights are the
@@ -1414,7 +1416,8 @@ export function App() {
     queryKey: ["block-records", explorerBlockHeights.join(",")],
     queryFn: () => api.getBlockRecords({ heights: explorerBlockHeights }),
     enabled: explorerBlockHeights.length > 0,
-    staleTime: 5 * 60_000,
+    staleTime: 0,
+    refetchInterval: 10_000,
   });
   // Latest Block section: when the peak moves, only the new top
   // row animates in (growing open, pushing the rows below down);
@@ -3581,7 +3584,7 @@ export function App() {
     const amount = Number(sendAmount);
     const invalidFields: ("address" | "amount")[] = [];
     if (!/^xch1[0-9a-z]{20,}$/i.test(sendTo.trim())) invalidFields.push("address");
-    // Exact mojos; send-all leaves the 0.0001 XCH fee behind.
+    // Exact mojos; send-all leaves the current fee estimate behind.
     let amountMojos = 0n;
     try {
       amountMojos = sendAllSelected

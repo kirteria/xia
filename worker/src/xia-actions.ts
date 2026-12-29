@@ -1189,7 +1189,7 @@ export const Actions = {
                   }
                 }
               }
-              if (record.headerHash) blockRecordCache.set(height, record);
+              if (record.headerHash && record.timestamp !== null) blockRecordCache.set(height, record);
             }
           } catch {
             // Keep nulls; the Explorer shows a dash for this block.
@@ -1280,7 +1280,7 @@ export const Actions = {
       feeMojos: z.number().nullable(),
     }),
     async handler() {
-      if (feeEstimateCache && Date.now() - feeEstimateCache.fetchedAt < 60_000) {
+      if (feeEstimateCache?.feeMojos != null && Date.now() - feeEstimateCache.fetchedAt < 15_000) {
         return { feeMojos: feeEstimateCache.feeMojos };
       }
       try {
@@ -1293,7 +1293,9 @@ export const Actions = {
         if (!res.ok) throw new Error(`Coinset ${res.status}`);
         const json = (await res.json()) as { estimates?: unknown };
         const first = Array.isArray(json.estimates) ? json.estimates[0] : null;
-        const feeMojos = typeof first === "number" ? first : null;
+        const raw = typeof first === "number" ? first : typeof first === "string" ? Number(first) : NaN;
+        if (!Number.isFinite(raw) || raw <= 0) throw new Error("Coinset fee estimate missing");
+        const feeMojos = Math.max(Math.ceil(raw), 100_000_000);
         feeEstimateCache = { feeMojos, fetchedAt: Date.now() };
         return { feeMojos };
       } catch {
