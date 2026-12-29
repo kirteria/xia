@@ -54,6 +54,53 @@ body { background: var(--bg); color: var(--text); overflow: hidden; }
   button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
     min-height: 2.25rem;
   }
+
+  /* Global no-overlap rule, every page: long text or values
+     auto-shorten with an ellipsis only when they would
+     otherwise overlap a neighbour (a huge supply, a long
+     ticker/name/address/price in a card, table cell, row or
+     button). When the content fits, nothing changes — no
+     wrapping, no shrinking, same layout. Three parts:
+     1. Every flex/grid child may shrink below its content
+        size (min-width: 0), so a long value squeezes itself
+        instead of pushing its neighbour out of the box.
+        Explicit Tailwind min-w utilities (table scroller
+        wrappers) still win, being in the utilities layer.
+     2. Single-line text elements (labels, values, links,
+        buttons, headings, list and definition rows) clip
+        with an ellipsis instead of overflowing. Paragraphs
+        keep wrapping as before, and Docs prose is reset
+        below so documentation still wraps in full.
+     3. Table/grid cells and anything already marked
+        whitespace-nowrap clip the same way. */
+  .xia-shell *,
+  .xia-shell *::before,
+  .xia-shell *::after {
+    min-width: 0;
+  }
+  .xia-shell :where(span, a, button, li, dd, dt, h1, h2, h3, h4, td, th),
+  .xia-shell .whitespace-nowrap,
+  .xia-shell .whitespace-nowrap > *,
+  .xia-shell :where(
+      .xia-token-grid,
+      .xia-book-grid,
+      .xia-history-grid,
+      .xia-explorer-block-grid,
+      .xia-explorer-tx-grid,
+      .xia-explorer-token-grid
+    ) > * {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* Docs is prose: headings, bullets, links and labels there
+     wrap in full, never ellipsis. */
+  .xia-shell section[aria-label="XIA documentation"]
+    :where(span, a, button, label, li, dd, dt, h1, h2, h3, h4) {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+  }
 }
 
 /* First-loading splash */
