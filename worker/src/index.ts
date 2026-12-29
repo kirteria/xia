@@ -134,21 +134,25 @@ const publicOffer = (o: State["offers"][number]) => ({
 // query filters on it (Pending/Failed rows exist only in a
 // connected wallet session, never in the indexer).
 function transactions(state: State, ticker: string | null, status: string | null) {
-  const tickers = state.tokens.map((t) => t.ticker);
+  const tokenByTicker = new Map(state.tokens.map((t) => [t.ticker, t]));
   const rows = state.events.map((e) => {
-    const found = tickers.find((t) =>
+    const found = state.tokens.map((t) => t.ticker).find((t) =>
       new RegExp(`(^|[^A-Z0-9])${t}([^A-Z0-9]|$)`).test(e.summary),
     );
     const amount = /^([\d,]+)/.exec(e.summary)?.[1];
+    const token = found ? tokenByTicker.get(found) : undefined;
+    const filled = e.kind === "TRADE"
+      ? state.offers.find((o) => o.status === "filled" && o.filledHeight === e.height && o.ticker === found)
+      : undefined;
     return {
-      type:
-        e.kind === "TRADE"
-          ? "Sell"
-          : e.kind.charAt(0) + e.kind.slice(1).toLowerCase(),
+      type: e.kind === "TRADE" ? "Sell" : e.kind.charAt(0) + e.kind.slice(1).toLowerCase(),
       ticker: found ?? null,
-      amount: amount ? Number(amount.replace(/,/g, "")) : null,
-      value_mojos: null as number | null,
-      address: null as string | null,
+      amount: e.kind === "DEPLOY" ? (token?.maxSupply ?? null)
+        : amount ? Number(amount.replace(/,/g, "")) : null,
+      value_mojos: e.kind === "MINT" ? (token && token.mintPriceMojos > 0 ? token.mintPriceMojos : null)
+        : filled ? filled.priceMojos : null,
+      address: e.kind === "DEPLOY" ? (token?.deployerAddress ?? null)
+        : filled ? filled.buyerAddress : null,
       block: e.height,
       summary: e.summary,
       detail: e.detail,
@@ -158,6 +162,8 @@ function transactions(state: State, ticker: string | null, status: string | null
   });
   for (const o of state.offers) {
     if (o.status === "open") continue;
+    // Filled offers already appear as the indexer Sell event.
+    if (o.status === "filled" && state.events.some((e) => e.kind === "TRADE" && e.height === o.filledHeight)) continue;
     rows.push({
       type: o.status === "cancelled" ? "Cancel" : "Sell",
       ticker: o.ticker,
@@ -173,9 +179,7 @@ function transactions(state: State, ticker: string | null, status: string | null
   }
   return rows
     .filter((r) => !ticker || r.ticker === ticker)
-    .filter(
-      (r) => !status || r.status.toLowerCase() === status.toLowerCase(),
-    )
+    .filter((r) => !status || r.status.toLowerCase() === status.toLowerCase())
     .sort((a, b) => b.block - a.block);
 }
 

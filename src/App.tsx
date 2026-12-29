@@ -174,10 +174,14 @@ type DeployField =
 const MOJOS_PER_XCH = 1_000_000_000_000;
 
 const fmtInt = (n: number) => n.toLocaleString("en-US");
-const fmtPrice = (x: number) => (x === 0 ? "—" : x.toFixed(x >= 1 ? 3 : 4));
+const fmtTiny = (x: number) =>
+  x.toFixed(12).replace(/0+$/, "").replace(/\.$/, "");
+const fmtPrice = (x: number) =>
+  x === 0 ? "—" : x > 0 && x < 0.00005 ? fmtTiny(x) : x.toFixed(x >= 1 ? 3 : 4);
 // Volume keeps enough precision that a real 0.001 XCH sale never
 // rounds away to 0.00.
-const fmtVolume = (x: number) => (x > 0 && x < 0.01 ? x.toFixed(4) : x.toFixed(2));
+const fmtVolume = (x: number) =>
+  x > 0 && x < 0.00005 ? fmtTiny(x) : x > 0 && x < 0.01 ? x.toFixed(4) : x.toFixed(2);
 // Value column (Trade History, Explorer Latest Transactions,
 // Activity): the XCH paid/listed on Buy and Sell rows, and on
 // Mint rows the total mint price paid (quantity x mint price).
@@ -5740,8 +5744,32 @@ export function App() {
           offerString: "",
           order: c.id,
         })),
+      ...data.events
+        .filter((e) => e.kind === "TRANSFER" || e.kind === "BURN")
+        .map((e) => {
+          const m = /^([\d,]+) ([A-Z0-9]+)/.exec(e.summary);
+          const addr =
+            e.kind === "TRANSFER"
+              ? (e.summary.split("→ ")[1] ?? "-")
+              : (e.summary.split("burned by ")[1] ?? "-");
+          return {
+            key: `event-${e.id}`,
+            type: e.kind,
+            ticker: m?.[2] ?? "",
+            amount: m ? Number(m[1].replace(/,/g, "")) : 0,
+            valueXch: null,
+            address: addr,
+            fullAddress: null,
+            block: e.height,
+            at: Date.parse(e.date),
+            status: "Success",
+            coinId: "",
+            offerString: "",
+            order: e.id,
+          };
+        }),
       ...data.offers.flatMap((o) => {
-        const rows: TxRow[] = [
+        const rows: TxRow[] = o.status === "filled" && o.createdHeight === o.filledHeight ? [] : [
           {
             key: `sell-${o.id}`,
             type: "SELL",
@@ -5802,9 +5830,11 @@ export function App() {
     const typeOrder: Record<string, number> = {
       DEPLOY: 0,
       MINT: 1,
-      SELL: 2,
-      BUY: 3,
-      CANCEL: 4,
+      TRANSFER: 2,
+      BURN: 2,
+      SELL: 3,
+      BUY: 4,
+      CANCEL: 5,
     };
     const transactions = txRows
       .filter(
@@ -6476,7 +6506,7 @@ export function App() {
         summary: event.summary,
         detail: event.detail,
         block: event.height,
-        at: atBlock(event.height),
+        at: Date.parse(event.date) || atBlock(event.height),
         status: "Success",
         coinId: null,
       });

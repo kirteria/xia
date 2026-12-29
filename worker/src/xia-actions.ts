@@ -514,6 +514,17 @@ async function coinChildren(parentCoinId: string): Promise<IndexedCoin[]> {
   );
   return withIds(json.coin_records ?? []);
 }
+async function blockTimestamp(height: number): Promise<number | undefined> {
+  for (let h = height; h > height - 10 && h > 0; h--) {
+    try {
+      const json = await coinsetPost<{ block_record?: { timestamp?: number | null } }>(
+        "/get_block_record_by_height", { height: h });
+      const ts = json.block_record?.timestamp;
+      if (typeof ts === "number" && ts > 0) return ts;
+    } catch { return undefined; }
+  }
+  return undefined;
+}
 async function puzzleSolution(
   coinId: string,
   height: number,
@@ -736,7 +747,7 @@ async function syncIndexer(db: Db): Promise<IndexerStatus> {
           if (mode === 1n || children.length === 0) {
             events.push({
               height,
-              timestamp: coin.timestamp,
+              timestamp: await blockTimestamp(height),
               kind: "BURN",
               summary: `${Number(root.lot).toLocaleString("en-US")} ${root.ticker} burned by ${labelOfPh(ownerPh)}`,
               detail: `coin ${coin.coinId.slice(0, 18)}… spent at ${height.toLocaleString("en-US")} · no descendant · lot destroyed, supply decreases`,
