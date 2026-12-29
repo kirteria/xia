@@ -31,7 +31,21 @@ const API_URL =
   (import.meta.env.VITE_CHIA_CLOUD_API as string | undefined) ?? "";
 const COINSET =
   ((import.meta.env.VITE_COINSET_API as string | undefined) ?? "").replace(/\/?$/, "/");
-export const FEE = 100000000n; // 0.0001 XCH
+export const FEE_FLOOR = 100000000n; // 0.0001 XCH minimum
+export let FEE = FEE_FLOOR;
+export function setFeeMojos(mojos: number | bigint | null | undefined) {
+  if (mojos == null) return FEE;
+  const v = BigInt(Math.ceil(Number(mojos)));
+  if (v > 0n) FEE = v > FEE_FLOOR ? v : FEE_FLOOR;
+  return FEE;
+}
+export async function refreshFeeEstimate() {
+  try {
+    const res = await fetch("/api/fee", { headers: { accept: "application/json" } });
+    if (res.ok) setFeeMojos((await res.json())?.feeMojos);
+  } catch { /* keep last estimate / floor */ }
+  return FEE;
+}
 const REG_MOD_HASH =
   "0xac68873f35a02935d82783706e7d42d948c225ac10813bd25edc25a8ac949737";
 const INSC_MOD_HASH =
@@ -1190,7 +1204,7 @@ function deployPlan(
     0,
     C.toSExp([C.utf8Bytes(ticker), ticker.length, lot, supply, ctx.phBytes, price, max]),
   );
-  const offered = 100000000n;
+  const offered = FEE;
   return {
     offered,
     ctx,
@@ -1223,7 +1237,7 @@ function deployPlan(
 // deployer. Maker extraConditions assert every mint announcement
 // and every registry coin, so the Cloud signature funds only this
 // exact bulk mint. Offered covers quantity x (price + 1 mojo) plus
-// the 0.0001 XCH settlement return.
+// the fee settlement return.
 function mintPlan(
   reg: RegistryState,
   ctx: VaultCtx,
@@ -1307,7 +1321,7 @@ function mintPlan(
     totalPrice += price;
     current = child;
   }
-  const offered = totalPrice + BigInt(quantity) + 100000000n;
+  const offered = totalPrice + BigInt(quantity) + FEE;
   return {
     offered,
     ctx,
@@ -1315,7 +1329,7 @@ function mintPlan(
     targetCoinId: lastInscCoinId,
     buildExtra: (makerCoinId) => [
       fundSettlement(
-        makerCoinId, offered, 100000000n,
+        makerCoinId, offered, FEE,
         C.treeHash(
           C.toSExp([C.utf8Bytes("XIA4MINTFUND"), C.hexToBytes(reg.coinId)]),
         ),
@@ -1398,7 +1412,7 @@ function delegatePlan(
   const descendantCoin = descendant
     ? { parent_coin_info: lot.coinId, puzzle_hash: descendant.puzzleHash, amount: 1 }
     : null;
-  const offered = 100000000n;
+  const offered = FEE;
   const buildSpend = (makerCoinId: string) => {
     const delegate = delegatePuzzleFor(
       ctx.phBytes, ctx.singletonBytes as Uint8Array,
@@ -1860,6 +1874,7 @@ export async function cloudDeploy(
   args: { ticker: string; lot: bigint; supply: bigint; price: bigint; max: bigint },
   popup: Window | null,
 ) {
+  await refreshFeeEstimate();
   const plan = deployPlan(reg, ctx, args.ticker, args.lot, args.supply, args.price, args.max);
   const rec = await coinRecord(reg.coinId);
   if (!rec) throw new Error("Registry coin not found — refresh and retry.");
@@ -1870,6 +1885,7 @@ export async function cloudMint(
   auth: CloudAuth, ctx: VaultCtx, reg: RegistryState,
   ticker: string, quantity: number, popup: Window | null,
 ) {
+  await refreshFeeEstimate();
   const plan = mintPlan(reg, ctx, ticker, quantity);
   const rec = await coinRecord(reg.coinId);
   if (!rec?.spent && rec) return runPlan(auth, plan, popup);
@@ -1879,11 +1895,13 @@ export async function cloudTransfer(
   auth: CloudAuth, ctx: VaultCtx, lot: Lot, recipientPh: string,
   popup: Window | null,
 ) {
+  await refreshFeeEstimate();
   return runPlan(auth, delegatePlan(lot, ctx, 0, recipientPh, 0n), popup);
 }
 export async function cloudBurn(
   auth: CloudAuth, ctx: VaultCtx, lot: Lot, popup: Window | null,
 ) {
+  await refreshFeeEstimate();
   return runPlan(auth, delegatePlan(lot, ctx, 1, ctx.ph, 0n), popup);
 }
 export async function cloudSell(
@@ -1891,12 +1909,14 @@ export async function cloudSell(
   popup: Window | null,
 ) {
   if (price <= 0n) throw new Error("Sell price must be above 0.");
+  await refreshFeeEstimate();
   return runPlan(auth, delegatePlan(lot, ctx, 2, X.SETTLEMENT_HASH, price), popup);
 }
 export async function cloudBuy(
   auth: CloudAuth, ctx: VaultCtx, offerText: string, price: bigint,
   sellerPh: string, popup: Window | null,
 ) {
+  await refreshFeeEstimate();
   const plan = await buyPlan(offerText, price, sellerPh, ctx);
   const rec = await coinRecord(plan.makerCoinId);
   if (!rec) throw new Error("Maker inscription coin not found.");
@@ -1911,6 +1931,7 @@ export async function cloudCancel(
   auth: CloudAuth, ctx: VaultCtx, lot: Lot, popup: Window | null,
 ) {
   requireSingleton(ctx);
+  await refreshFeeEstimate();
   return runPlan(
     auth, delegatePlan(lot, ctx, 0, ctx.delegatePh as string, 0n), popup,
   );
@@ -1919,6 +1940,7 @@ export async function cloudSendXch(
   auth: CloudAuth, ctx: VaultCtx, toAddress: string, amountMojos: bigint,
   popup: Window | null,
 ): Promise<FlowResult> {
+  await refreshFeeEstimate();
   if (!ctx.walletId) throw new Error("Vault wallet id missing — reconnect wallet.");
   const mutation =
     "mutation XIA($input: CreateTransactionInput!) { createTransaction(input: $input) { " +
