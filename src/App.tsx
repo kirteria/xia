@@ -1056,14 +1056,12 @@ function StatusScreen({
     <div className="flex min-h-dvh flex-col bg-[#000000] text-[#e8eef5]">
       <main className="flex flex-1 flex-col items-center justify-center px-6 pb-safe pt-safe text-center">
         <div className="xia-splash-in flex flex-col items-center">
-          {/* Brand alone defines the h1 box, so it stays exactly
-              where the loading brand sits; the pipe status is
-              absolutely positioned beside it and cannot widen
-              the row or shift/shrink the brand. */}
-          <h1 className="relative flex items-center">
+          {/* Full one line centered as a whole:
+              {X} XIA | STATUS */}
+          <h1 className="flex items-center justify-center">
             <Brand large />
             {status ? (
-              <span className="absolute left-full top-1/2 ml-1.5 flex -translate-y-1/2 items-center gap-1.5 whitespace-nowrap sm:ml-3 sm:gap-3">
+              <span className="ml-1.5 flex items-center gap-1.5 whitespace-nowrap sm:ml-3 sm:gap-3">
                 <span aria-hidden="true" className="font-mono text-base font-bold leading-none text-[#34445e] sm:text-2xl">|</span>
                 <span className="font-mono text-[9px] font-bold leading-none text-[#d9e96f] min-[420px]:text-xs sm:text-lg">{status}</span>
               </span>
