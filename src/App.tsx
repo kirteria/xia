@@ -1687,7 +1687,6 @@ export function App() {
     setWalletAction((prev) =>
       prev && prev.coinId === coinId ? { ...prev, open: false } : prev,
     );
-  useEffect(()=>{if(view!=="wallet"||!walletSel?.action||walletAction?.open)return;const coin=(state.data?.coins??[]).find(c=>`${c.ticker}-${c.coinId.replace(/^0x/i,"")}`===walletSel.slug);if(coin&&(walletSel.action==="transfer"||walletSel.action==="burn"))setWalletAction({coinId:coin.id,open:true,kind:walletSel.action});},[view,walletSel,state.data]);
   const [transferTo, setTransferTo] = useState("");
   const [sendTo, setSendTo] = useState("");
   const [sendAmount, setSendAmount] = useState("1.0");
@@ -1812,6 +1811,7 @@ export function App() {
   const [explorerSel,setExplorerSel]=useState<(RowSel&{kind:string})|null>(INITIAL_ROUTE.explorerKind?{...(initialSel(INITIAL_ROUTE.explorerKind)??{key:INITIAL_ROUTE.explorerKind,slug:null,type:null,status:null,date:null}),kind:INITIAL_ROUTE.explorerKind}:null);
   const [activitySel,setActivitySel]=useState<RowSel|null>(INITIAL_ROUTE.activitySlug?{key:`activity:${INITIAL_ROUTE.activitySlug}:${INITIAL_ROUTE.queryType??""}`,slug:INITIAL_ROUTE.activitySlug,type:INITIAL_ROUTE.queryType,status:INITIAL_ROUTE.queryStatus,date:INITIAL_ROUTE.queryDate}:null);
   const [walletSel,setWalletSel]=useState<{slug:string;action:string|null}|null>(INITIAL_ROUTE.walletSlug?{slug:INITIAL_ROUTE.walletSlug,action:INITIAL_ROUTE.walletAction}:null);
+  useEffect(()=>{if(view!=="wallet"||!walletSel?.action||walletAction?.open)return;const coin=(state.data?.coins??[]).find(c=>`${c.ticker}-${c.coinId.replace(/^0x/i,"")}`===walletSel.slug);if(coin&&(walletSel.action==="transfer"||walletSel.action==="burn"))setWalletAction({coinId:coin.id,open:true,kind:walletSel.action});},[view,walletSel,state.data]);
 
   // Explorer inspector popup: Escape closes it and the page behind
   // stays still while the popup content scrolls inside itself.

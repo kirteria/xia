@@ -15,5 +15,9 @@ export const onRequest: PagesFunction = async ({ request, env, next }) => {
   if (url.pathname.startsWith("/assets/") || /\.[a-z0-9]+$/i.test(url.pathname)) return next();
   const asset = valid(url.pathname) ? "/index.html" : "/404.html";
   const res = await env.ASSETS.fetch(new URL(asset, url));
-  return new Response(res.body, { status: asset === "/404.html" ? 404 : 200, headers: { "content-type": "text/html; charset=utf-8" } });
+  let html = await res.text();
+  const share = `${url.origin}${url.pathname}${url.search}`.replace(/"/g, "%22").replace(/</g, "%3C");
+  if (html.includes('property="og:url"')) html = html.replace(/<meta property="og:url" content="[^"]*" \/>/, `<meta property="og:url" content="${share}" />`);
+  else html = html.replace("</head>", `<meta property="og:title" content="XIA - Chia Inscription Asset" /><meta property="og:description" content="XIA is an on-chain inscription asset protocol on Chia, where fixed token lots live inside one-mojo coins and move by puzzle rules." /><meta property="og:image" content="${url.origin}/og-image.png" /><meta property="og:type" content="website" /><meta property="og:url" content="${share}" /><meta name="twitter:card" content="summary_large_image" /><meta name="twitter:image" content="${url.origin}/og-image.png" /></head>`);
+  return new Response(html, { status: asset === "/404.html" ? 404 : 200, headers: { "content-type": "text/html; charset=utf-8" } });
 };
