@@ -13,21 +13,24 @@ main{display:flex;flex:1;flex-direction:column;align-items:center;justify-conten
 .status{display:flex;flex-direction:column;align-items:center;animation:in .6s ease-out both}
 @keyframes in{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
 @media(prefers-reduced-motion:reduce){.status{animation:none}}
+@media(min-width:420px){.status-text{font-size:12px}}
+@media(min-width:640px){.side{margin-left:12px;gap:12px}.divider{font-size:24px}.status-text{font-size:18px}}
 h1{margin:0}
-.brand{display:flex;align-items:center;gap:12px;font-size:36px;font-weight:700;line-height:1}
+.brand{position:relative;display:flex;align-items:center;gap:8px;font-size:36px;font-weight:700;line-height:1}
+.side{position:absolute;left:100%;top:50%;transform:translateY(-50%);margin-left:6px;display:flex;align-items:center;gap:6px;white-space:nowrap}
 .logo{color:#d9e96f;transform:translateY(-.07em)}
 .logo .x{display:inline-block;transform:translateY(.07em)}
 .title{color:#e8eef5}
 .message{margin:40px 0 0;height:20px}
-.divider{color:#34445e;font-size:24px;font-weight:700;line-height:1}
-.status-text{color:#d9e96f;font-size:18px;font-weight:700;line-height:1;white-space:nowrap}
+.divider{color:#34445e;font-size:16px;font-weight:700;line-height:1}
+.status-text{color:#d9e96f;font-size:9px;font-weight:700;line-height:1;white-space:nowrap}
 .action{position:relative;margin-top:16px;height:6px;width:min(20rem,80vw)}
 a{position:absolute;left:50%;top:50%;display:flex;height:36px;width:128px;transform:translate(-50%,-50%);align-items:center;justify-content:center;border:1px solid #d9e96f;background:transparent;color:#d9e96f;font-size:14px;font-weight:700;line-height:20px;text-decoration:none}
 </style>
 </head>
 <body>
 <div class="shell"><main><div class="status">
-<h1 class="brand"><span class="logo">{<span class="x">X</span>}</span><span class="title">XIA</span><span class="divider">|</span><span class="status-text">404 - NOT FOUND</span></h1>
+<h1 class="brand"><span class="logo">{<span class="x">X</span>}</span><span class="title">XIA</span><span class="side"><span class="divider">|</span><span class="status-text">404 - NOT FOUND</span></span></h1>
 <p class="message"></p>
 <div class="action"><a href="/market">Go to Market</a></div>
 </div></main></div>

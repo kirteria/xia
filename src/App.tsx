@@ -1056,13 +1056,17 @@ function StatusScreen({
     <div className="flex min-h-dvh flex-col bg-[#000000] text-[#e8eef5]">
       <main className="flex flex-1 flex-col items-center justify-center px-6 pb-safe pt-safe text-center">
         <div className="xia-splash-in flex flex-col items-center">
-          <h1 className="flex items-center gap-3">
+          {/* Brand alone defines the h1 box, so it stays exactly
+              where the loading brand sits; the pipe status is
+              absolutely positioned beside it and cannot widen
+              the row or shift/shrink the brand. */}
+          <h1 className="relative flex items-center">
             <Brand large />
             {status ? (
-              <>
-                <span aria-hidden="true" className="font-mono text-2xl font-bold leading-none text-[#34445e]">|</span>
-                <span className="whitespace-nowrap font-mono text-lg font-bold leading-none text-[#d9e96f]">{status}</span>
-              </>
+              <span className="absolute left-full top-1/2 ml-1.5 flex -translate-y-1/2 items-center gap-1.5 whitespace-nowrap sm:ml-3 sm:gap-3">
+                <span aria-hidden="true" className="font-mono text-base font-bold leading-none text-[#34445e] sm:text-2xl">|</span>
+                <span className="font-mono text-[9px] font-bold leading-none text-[#d9e96f] min-[420px]:text-xs sm:text-lg">{status}</span>
+              </span>
             ) : null}
           </h1>
           <div
@@ -4766,7 +4770,7 @@ export function App() {
         <Panel title="Order Book">
           <div className="overflow-x-auto">
             <div className="min-w-[21rem]">
-              <div className="xia-book-grid border-b border-[#2b3d5a] px-2 pb-1.5 text-center font-mono text-[10px] tracking-tight text-[#93a5bd] sm:text-[11px]">
+              <div className="xia-book-grid border-b border-[#2b3d5a] px-2 pb-1.5 text-center font-mono text-[9px] tracking-tight text-[#93a5bd] sm:text-[11px]">
                 <span className="whitespace-nowrap">Price (XCH)</span>
                 <span className="whitespace-nowrap">
                   Amount ({token.ticker})
@@ -5438,7 +5442,7 @@ export function App() {
             <>
             <div className="overflow-x-auto">
               <div className="min-w-[66rem]">
-                <div className="xia-history-grid border-b border-[#2b3d5a] px-2 pb-1.5 text-center font-mono text-[10px] tracking-tight text-[#93a5bd] sm:text-[11px]">
+                <div className="xia-history-grid border-b border-[#2b3d5a] px-2 pb-1.5 text-center font-mono text-[9px] tracking-tight text-[#93a5bd] sm:text-[11px]">
                   <span className="whitespace-nowrap">Action</span>
                   <span className="whitespace-nowrap">Ticker</span>
                   <span className="whitespace-nowrap">Amount</span>
@@ -5463,7 +5467,7 @@ export function App() {
           ) : (
             <div className="overflow-x-auto">
               <div className="min-w-[66rem]">
-                <div className="xia-history-grid border-b border-[#2b3d5a] px-2 pb-1.5 text-center font-mono text-[10px] tracking-tight text-[#93a5bd] sm:text-[11px]">
+                <div className="xia-history-grid border-b border-[#2b3d5a] px-2 pb-1.5 text-center font-mono text-[9px] tracking-tight text-[#93a5bd] sm:text-[11px]">
                   <span className="whitespace-nowrap">Action</span>
                   <span className="whitespace-nowrap">Ticker</span>
                   <span className="whitespace-nowrap">Amount</span>
@@ -5905,7 +5909,7 @@ export function App() {
     // Fixed 1.375rem header row, counted in the locked
     // .xia-explorer-list box height in theme.css.
     const headCls =
-      "h-[1.375rem] border-b border-[#2b3d5a] px-2 text-center font-mono text-[10px] leading-none tracking-tight text-[#93a5bd] sm:text-[11px]";
+      "h-[1.375rem] border-b border-[#2b3d5a] px-2 text-center font-mono text-[9px] leading-none tracking-tight text-[#93a5bd] sm:text-[11px]";
     const cellCls =
       "whitespace-nowrap text-center font-mono text-sm tabular-nums";
     // Clickable text: lime only, never underlined.
@@ -6536,7 +6540,7 @@ export function App() {
 
     // Same header / cell / link classes as Explorer's tables.
     const headCls =
-      "border-b border-[#2b3d5a] px-2 pb-1.5 text-center font-mono text-[10px] tracking-tight text-[#93a5bd] sm:text-[11px]";
+      "border-b border-[#2b3d5a] px-2 pb-1.5 text-center font-mono text-[9px] tracking-tight text-[#93a5bd] sm:text-[11px]";
     const cellCls =
       "whitespace-nowrap text-center font-mono text-sm tabular-nums";
     const linkCls =
@@ -6794,8 +6798,8 @@ export function App() {
 
       {/* Footer status bar: indexer dot + status bottom-left,
           gas estimate bottom-right, nothing in the center.
-          text-[10px] on phone, 11px from sm up. */}
-      <footer className="xia-footer sticky bottom-0 z-10 flex items-center justify-between gap-2 border-t border-[#2b3d5a] bg-[#000000]/95 px-3 font-mono text-[10px] backdrop-blur sm:text-[11px] lg:px-6">
+          text-[9px] on phone, 11px from sm up. */}
+      <footer className="xia-footer sticky bottom-0 z-10 flex items-center justify-between gap-2 border-t border-[#2b3d5a] bg-[#000000]/95 px-3 font-mono text-[9px] backdrop-blur sm:text-[11px] lg:px-6">
         <p
           role="status"
           aria-live="polite"
