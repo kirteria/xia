@@ -82,6 +82,7 @@ type Route = {
   mintToken: boolean;
   address: string | null;
   oauthCallback: boolean;
+  notFound: boolean;
 };
 const ROUTE_VIEWS: View[] = [
   "market",
@@ -114,29 +115,27 @@ function parseRoute(pathname: string): Route {
     mintToken: false,
     address: null,
     oauthCallback: false,
+    notFound: false,
   };
-  const oauthAt = segments.lastIndexOf("oauth");
-  if (oauthAt >= 0 && segments[oauthAt + 1] === "callback") {
+  if (!segments.length) return route;
+  if (segments[0] === "oauth" && segments[1] === "callback" && segments.length === 2) {
     route.oauthCallback = true;
-    route.base =
-      oauthAt > 0 ? `/${segments.slice(0, oauthAt).join("/")}` : "";
     return route;
   }
-  let at = -1;
-  for (let i = segments.length - 1; i >= 0; i--) {
-    if (ROUTE_VIEWS.includes(segments[i] as View)) {
-      at = i;
-      break;
-    }
-  }
-  if (at < 0) {
-    // Root (or the artifact gateway root): Market, replaced below.
-    route.base = segments.length ? `/${segments.join("/")}` : "";
+  if (!ROUTE_VIEWS.includes(segments[0] as View)) {
+    route.notFound = true;
     return route;
   }
-  route.view = segments[at] as View;
-  route.base = at > 0 ? `/${segments.slice(0, at).join("/")}` : "";
-  const rest = segments.slice(at + 1);
+  route.view = segments[0] as View;
+  const rest = segments.slice(1);
+  const valid =
+    (route.view === "market" && rest.length <= 1) ||
+    (route.view === "trade" && (rest.length === 0 || (rest.length === 2 && ["select","token"].includes(rest[0])))) ||
+    (route.view === "mint" && (rest.length === 0 || (rest.length === 2 && rest[0] === "token"))) ||
+    (route.view === "explorer" && (rest.length === 0 || (rest.length === 2 && rest[0] === "token"))) ||
+    ((route.view === "wallet" || route.view === "activity") && rest.length <= 1) ||
+    ((route.view === "deploy" || route.view === "docs") && rest.length === 0);
+  if (!valid) { route.notFound = true; return route; }
   if (route.view === "market" && rest[0]) route.tokenSlug = rest[0];
   if (route.view === "trade" && rest[0] === "select" && rest[1]) {
     route.tradeSelect = true;
@@ -1152,6 +1151,7 @@ export function App() {
   }, [showSplash, statePending]);
 
   const [view, setView] = useState<View>(INITIAL_ROUTE.view);
+  const [notFound, setNotFound] = useState(INITIAL_ROUTE.notFound);
   // Route params carried in the URL: the token slug a deep link
   // named (until its token loads and the slug is recomputed from
   // chain data) and the wallet/activity address a deep link named.
@@ -2173,7 +2173,7 @@ export function App() {
   })();
   useEffect(() => {
     const current = parseRoute(window.location.pathname);
-    if (current.oauthCallback) return;
+    if (current.oauthCallback || current.notFound) return;
     const target = `${current.base}${desiredRoute}`;
     if (window.location.pathname === target) return;
     // Root replaces to /market; every real screen change pushes,
@@ -2188,6 +2188,7 @@ export function App() {
     const onPop = () => {
       const route = parseRoute(window.location.pathname);
       if (route.oauthCallback) return;
+      setNotFound(route.notFound);
       setView(route.view);
       setRouteSlug(route.tokenSlug);
       setRouteAddress(route.address);
@@ -2202,6 +2203,17 @@ export function App() {
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
+  if (notFound) {
+    return (
+      <div className="flex min-h-dvh flex-col bg-[#000000] text-[#e8eef5]">
+        <main className="flex flex-1 flex-col items-center justify-center px-6 text-center">
+          <h1><Brand /></h1>
+          <p className="mt-8 font-mono text-sm text-[#d9e96f]">404 — Page not found.</p>
+          <a href="/market" className={`${limeBtn} mt-4`}>MARKET</a>
+        </main>
+      </div>
+    );
+  }
   if (showSplash) {
     return <SplashScreen progress={splashProgress} />;
   }

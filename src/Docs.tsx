@@ -1,8 +1,7 @@
 // Docs: plain human words, text only, lime headings, same text
 // scale as the rest of the web. Technical shows the real puzzle
 // code pieces and mod hashes so the proof can be checked, not
-// just believed. API Reference lists GET paths only, with no
-// base link. No image inscription section: that work is still
+// just believed. API Reference base URL https://usexia.pages.dev/api. No image inscription section: that work is still
 // in test only and is not part of the web yet. Never show
 // You/Your — wallet, owner, buyer, seller instead.
 
@@ -284,55 +283,17 @@ const DOC_SECTIONS: DocSection[] = [
       {
         title: "API Reference",
         paras: [
-          "Read data is plain GET requests that return JSON. Paths are listed on their own here, without the base link — put the base link in front of a path and the request is complete. One token is named by ticker and coin ID together, like XIA-{coinId}, so two deploys can never be mixed up. Wallet lots and Activity take the wallet address. Reading is public, no login needed. Amounts of XCH come back in mojos, so divide by 1,000,000,000,000 to get XCH. A mint price of 0 means free mint, and max per wallet of 0 means Unlimited.",
+          "Read data is plain GET requests that return JSON. Base URL: https://usexia.pages.dev/api — routes below are under that base. One token is named by ticker and coin ID together, like XIA-{coinId}, so two deploys can never be mixed up. Wallet lots and Activity take the wallet address. Reading is public, no login needed. Amounts of XCH come back in mojos, so divide by 1,000,000,000,000 to get XCH. A mint price of 0 means free mint, and max per wallet of 0 means Unlimited.",
         ],
         code: [
-          "GET /api/health",
-          "GET /api/tokens",
-          "GET /api/tokens/{ticker}-{coinId}",
-          "GET /api/offers?ticker=XIA",
-          "GET /api/transactions?ticker=XIA&status=Success",
-          "GET /api/blocks/latest",
-          "GET /api/wallets/{address}/lots",
-          "GET /api/activity/{address}",
-          "",
-          ";; Example response — GET /api/tokens/XIA-{coinId}",
-          "{",
-          "  \"ticker\": \"XIA\",",
-          "  \"name\": \"Chia Inscription Asset\",",
-          "  \"max_supply\": 100000,",
-          "  \"mint_lot\": 1000,",
-          "  \"mint_price_mojos\": 0,",
-          "  \"max_per_wallet\": 0,",
-          "  \"minted_lots\": 3,",
-          "  \"remaining_lots\": 97,",
-          "  \"deployer\": \"xch1...\",",
-          "  \"block_deployed\": 9772213,",
-          "  \"floor_mojos\": null",
-          "}",
-          "",
-          ";; Example response — GET /api/health",
-          "{",
-          "  \"status\": \"ok\",",
-          "  \"timestamp\": \"2026-12-29T06:07:09.000Z\",",
-          "  \"api\": { \"ok\": true },",
-          "  \"indexer\": {",
-          "    \"ok\": true,",
-          "    \"registry_lineage_reachable\": true,",
-          "    \"indexed_height\": 9778964,",
-          "    \"synced_at\": \"2026-12-29T06:07:09.000Z\"",
-          "  },",
-          "  \"d1\": { \"ok\": true },",
-          "  \"coinset\": { \"ok\": true, \"latest_block\": 9778964 },",
-          "  \"price\": {",
-          "    \"ok\": true,",
-          "    \"usd\": 0.85,",
-          "    \"updated_at\": \"2026-12-29T06:07:09.000Z\"",
-          "  },",
-          "  \"latest_block\": 9778964,",
-          "  \"registry_launcher_configured\": true",
-          "}",
-        ],
+          "GET /health",
+          "GET /tokens",
+          "GET /tokens/{ticker}-{coinId}",
+          "GET /offers?ticker=XIA",
+          "GET /transactions?ticker=XIA&status=Success",
+          "GET /blocks/latest",
+          "GET /wallets/{address}/lots",
+          "GET /activity/{address}",],
         bullets: [
           "Health fields: status (ok or degraded), API, indexer and registry lineage, D1, Coinset, price, latest block, registry launcher configured, timestamp. No secrets and no offer strings.",
           "Token fields: ticker, name, max supply, mint lot, mint price, max per wallet, minted lots, remaining lots, deployer, block deployed, floor. Floor is null when no sell offer is open — never a made-up price.",

@@ -30,40 +30,17 @@ Rules live in Chia puzzles, not in a server database.
 
 ## API
 
-```
-GET /api/health
-GET /api/tokens
-GET /api/tokens/{ticker}-{coinId}
-GET /api/offers?ticker=XIA
-GET /api/transactions?ticker=XIA&status=Success
-GET /api/blocks/latest
-GET /api/wallets/{address}/lots
-GET /api/activity/{address}
-```
+Base URL: `https://usexia.pages.dev/api`
 
-Health example:
-
-```json
-{
-  "status": "ok",
-  "timestamp": "2026-12-29T06:07:09.000Z",
-  "api": { "ok": true },
-  "indexer": {
-    "ok": true,
-    "registry_lineage_reachable": true,
-    "indexed_height": 9778964,
-    "synced_at": "2026-12-29T06:07:09.000Z"
-  },
-  "d1": { "ok": true },
-  "coinset": { "ok": true, "latest_block": 9778964 },
-  "price": {
-    "ok": true,
-    "usd": 0.85,
-    "updated_at": "2026-12-29T06:07:09.000Z"
-  },
-  "latest_block": 9778964,
-  "registry_launcher_configured": true
-}
+```
+GET /health
+GET /tokens
+GET /tokens/{ticker}-{coinId}
+GET /offers?ticker=XIA
+GET /transactions?ticker=XIA&status=Success
+GET /blocks/latest
+GET /wallets/{address}/lots
+GET /activity/{address}
 ```
 
 `status` is `degraded` when API dependencies are not all healthy. Health never returns secrets or offer strings.
