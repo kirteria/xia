@@ -3825,7 +3825,7 @@ export function App() {
               </span>
             </div>
             <div className="flex flex-1 items-center px-3">
-              <div className="w-full space-y-3">
+              <div className="w-full space-y-2">
                 <div className="flex w-full items-baseline justify-between gap-2 whitespace-nowrap font-mono text-xs font-bold leading-tight">
                   <span className="text-[#e8eef5]">
                     Coin{" "}
@@ -3834,19 +3834,23 @@ export function App() {
                     </span>
                   </span>
                   <span className="text-[#e8eef5]">
-                    Minted{" "}
+                    Remaining:{" "}
                     <span className="font-normal text-[#93a5bd]">
-                      {fmtInt(token.mintedLots)} / {fmtInt(token.maxLots)}
+                      {fmtInt(Math.max(0, token.maxLots - token.mintedLots))} lots
                     </span>
                   </span>
                 </div>
-                <ProgressBar
-                  value={
-                    token.maxLots > 0
-                      ? Math.min(100, (token.mintedLots / token.maxLots) * 100)
-                      : 0
-                  }
-                />
+                {/* Mint bar labels exactly like the Mint page:
+                    small x / x Minted left, percent right. */}
+                <div>
+                  <div className="mb-1 flex justify-between font-mono text-[11px] text-[#93a5bd]">
+                    <span>
+                      {fmtInt(token.mintedUnits)} / {fmtInt(token.maxSupply)} Minted
+                    </span>
+                    <span>{pct(token.mintedLots, token.maxLots).toFixed(0)}%</span>
+                  </div>
+                  <ProgressBar value={pct(token.mintedLots, token.maxLots)} />
+                </div>
               </div>
             </div>
             <div className="grid grid-cols-2 gap-2 px-2.5 pb-2.5 pt-1">
@@ -4301,11 +4305,6 @@ export function App() {
                   <div className="min-h-[30px] text-[11px] leading-[15px] text-[#93a5bd]">{k}</div>
                   <div className="overflow-x-auto whitespace-nowrap font-bold text-[#e8eef5] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">{v}</div>
                 </div>))}
-            </div>
-          </Panel>
-          <Panel title="Address" className="lg:col-span-7">
-            <div className="flex min-h-[7.5rem] items-center justify-center px-2 text-center">
-              <AddressLink address={address} label={address} onOpen={openAddress} className="break-all font-mono text-sm font-bold text-[#e8eef5]" />
             </div>
           </Panel>
         </div>
