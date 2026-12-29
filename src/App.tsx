@@ -1044,30 +1044,41 @@ const LOADING_SUBS = [
   "Syncing market offers",
 ];
 
-function Brand({ large = false }: { large?: boolean }) {
-  const size = large ? "text-4xl" : "text-3xl";
-  // Header only (large = loading/status, untouched): the header
-  // sits inside .xia-shell, where the global no-overlap rule
-  // gives every span overflow:hidden. Brace glyphs are taller
-  // than the leading-none line box, so they were clipped top
-  // and bottom in the header while loading (outside .xia-shell)
-  // rendered fine. overflow-visible on the header spans makes
-  // the header logo match the loading logo exactly.
-  const unclip = large ? "" : " overflow-visible";
+// Header logo and loading/status logo are deliberately separate
+// components with duplicated markup: editing the header logo must
+// never change loading / NOT FOUND / LOAD FAILED, and vice versa.
+// Both currently use the same alignment: brace glyphs sit
+// ~0.075em lower than cap letters in mono fonts (measured ink
+// centers), so the braces shift up and the X shifts back down —
+// X stays on the XIA title baseline/center, braces center on X.
+function HeaderBrand() {
+  // The header sits inside .xia-shell, where the global
+  // no-overlap rule gives every span overflow:hidden. Brace
+  // glyphs are taller than the leading-none line box, so they
+  // were clipped top and bottom in the header while loading
+  // (outside .xia-shell) rendered fine. overflow-visible on
+  // these header spans makes the header logo match loading.
   return (
     <div className="flex items-center gap-2">
-      {/* Brace glyphs sit ~0.075em lower than cap letters in
-          mono fonts (measured ink centers), so shift the braces
-          up and the X back down: X stays on the XIA title
-          baseline/center, braces center on the X. */}
-      <span
-        className={`inline-block -translate-y-[0.075em] font-mono ${size} font-bold leading-none text-[#d9e96f]${unclip}`}
-      >
+      <span className="inline-block -translate-y-[0.075em] overflow-visible font-mono text-3xl font-bold leading-none text-[#d9e96f]">
         {"{"}
-        <span className={`inline-block translate-y-[0.075em]${unclip}`}>X</span>
+        <span className="inline-block translate-y-[0.075em] overflow-visible">X</span>
         {"}"}
       </span>
-      <span className={`font-mono ${size} font-bold leading-none text-[#e8eef5]${unclip}`}>XIA</span>
+      <span className="overflow-visible font-mono text-3xl font-bold leading-none text-[#e8eef5]">XIA</span>
+    </div>
+  );
+}
+
+function LoadingBrand() {
+  return (
+    <div className="flex items-center gap-2">
+      <span className="inline-block -translate-y-[0.075em] font-mono text-4xl font-bold leading-none text-[#d9e96f]">
+        {"{"}
+        <span className="inline-block translate-y-[0.075em]">X</span>
+        {"}"}
+      </span>
+      <span className="font-mono text-4xl font-bold leading-none text-[#e8eef5]">XIA</span>
     </div>
   );
 }
@@ -1093,7 +1104,7 @@ function StatusScreen({
           {/* Full one line centered as a whole:
               {X} XIA | STATUS */}
           <h1 className="flex origin-center scale-[min(1,calc((100vw-1.5rem)/372px))] items-center justify-center">
-            <Brand large />
+            <LoadingBrand />
             {status ? (
               <span className="ml-3 flex items-center gap-3 whitespace-nowrap">
                 <span aria-hidden="true" className="font-mono text-[21.6px] font-bold leading-none text-[#34445e]">|</span>
@@ -5741,9 +5752,12 @@ export function App() {
             when the columns do not fit. Block
             is lime, no underline, and opens that block on
             Spacescan. Pending (mempool) and Failed rows have no
-            block yet. The list box is always fixed at 6 rows on
-            mobile and 10 on desktop, then scrolls inside itself
-            (.xia-trade-history-list in theme.css) — the empty
+            block yet. Header and rows are one table in one
+            scroller (.xia-trade-history-scroll in theme.css),
+            exactly like Explorer, so the vertical scrollbar sits
+            at the visible right edge and the horizontal one at
+            the bottom — never at the far end of the wide table
+            off-screen. The empty
             state keeps that same box with its text centered, so
             the panel never shrinks; rows are locked to 2.0625rem
             so no partial row peeks. */}
@@ -5775,8 +5789,8 @@ export function App() {
             </div>
             </>
           ) : (
-            <div className="flex min-h-0 flex-1 overflow-x-auto">
-              <div className="flex min-w-[66rem] flex-1 flex-col">
+            <div className="xia-trade-history-scroll">
+              <div className="xia-trade-history-table min-w-[66rem]">
                 <div className="xia-history-grid border-b border-[#2b3d5a] px-2 pb-1.5 text-center font-mono text-[9px] tracking-tight text-[#93a5bd] sm:text-[11px]">
                   <span className="whitespace-nowrap">Action</span>
                   <span className="whitespace-nowrap">Ticker</span>
@@ -5788,8 +5802,7 @@ export function App() {
                   <span className="whitespace-nowrap">Date</span>
                   <span className="whitespace-nowrap">Status</span>
                 </div>
-                <div className="xia-trade-history-list">
-                  {history.map((row) => (
+                {history.map((row) => (
                     <div
                       key={row.key}
                       ref={(el) => {
@@ -5867,8 +5880,7 @@ export function App() {
                         {row.status}
                       </span>
                     </div>
-                  ))}
-                </div>
+                ))}
               </div>
             </div>
           )}
@@ -7045,7 +7057,7 @@ export function App() {
               screen-height layouts in theme.css subtract this
               taller header. */}
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2">
-            <Brand />
+            <HeaderBrand />
             <button
               type="button"
               aria-label={walletConnected ? "Disconnect wallet" : "Connect wallet"}

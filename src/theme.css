@@ -541,6 +541,41 @@ body { background: var(--bg); color: var(--text); overflow: hidden; }
    box keeps that size even when empty or with fewer rows, so
    the empty-state text centers in the same box. */
 .xia-trade-history-list { flex: 1 1 auto; min-height: calc(6 * 2.0625rem); overflow-y: auto; }
+/* Trade History rows: ONE scroller for header + rows together,
+   exactly like Explorer (.xia-explorer-list). The old nested
+   scrollers put the vertical scrollbar at the far right end of
+   the 66rem-wide table, off-screen on mobile, so no scrollbar
+   showed. Here both bars sit at the visible panel edges. */
+.xia-trade-history-scroll {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: calc(1.5rem + 6 * 2.0625rem);
+  overflow: auto;
+}
+.xia-trade-history-table {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  min-height: 100%;
+}
+.xia-trade-history-table > * { flex: none; }
+/* Same visible scrollbar for Trade History and Explorer when
+   their box is scrollable. */
+.xia-trade-history-scroll,
+.xia-explorer-list {
+  scrollbar-width: thin;
+  scrollbar-color: #34445e transparent;
+}
+.xia-trade-history-scroll::-webkit-scrollbar,
+.xia-explorer-list::-webkit-scrollbar { width: 8px; height: 8px; }
+.xia-trade-history-scroll::-webkit-scrollbar-thumb,
+.xia-explorer-list::-webkit-scrollbar-thumb {
+  background: #34445e;
+  border-radius: 4px;
+}
+.xia-trade-history-scroll::-webkit-scrollbar-track,
+.xia-explorer-list::-webkit-scrollbar-track { background: transparent; }
 /* Mint card auto-focused from Market's Mint (ticker) button, and
    Latest Tokens row auto-focused from a Mint card's Explorer
    text: lime frame so the focused token is visible on touch too,
