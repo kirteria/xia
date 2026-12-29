@@ -358,9 +358,11 @@ export function setChiaPriceApi(primary: string | undefined, fallback: string | 
 }
 export function setRegistryLauncherId(id: string | undefined) {
   const v = (id ?? "").trim().toLowerCase();
-  if (!/^0x[0-9a-f]{64}$/.test(v))
-    throw new Error("REGISTRY_LAUNCHER_ID Worker variable missing or invalid.");
-  if (REGISTRY_LAUNCHER_ID && REGISTRY_LAUNCHER_ID !== v) {
+  // Empty variable = no registry yet: clean empty state, no
+  // tokens. A new registry launcher ID is set later.
+  if (v && !/^0x[0-9a-f]{64}$/.test(v))
+    throw new Error("REGISTRY_LAUNCHER_ID Worker variable invalid.");
+  if (REGISTRY_LAUNCHER_ID !== v) {
     indexerCache = null;
     registryCache = null;
   }
@@ -563,6 +565,38 @@ type ChainTrade = {
 };
 
 async function syncIndexer(db: Db): Promise<IndexerStatus> {
+  if (!REGISTRY_LAUNCHER_ID) {
+    // No registry configured: display nothing. Clear any rows
+    // indexed from a previous registry so old tokens, lots,
+    // offers and events never reappear from D1.
+    registryCache = null;
+    await db.delete(schema.offers);
+    await db.delete(schema.coins);
+    await db.delete(schema.tokens);
+    await db.delete(schema.pricePoints);
+    await db.delete(schema.events);
+    let peakHeight = 0;
+    try {
+      const stateJson = await coinsetPost<{
+        blockchain_state?: { peak?: { height?: number } };
+      }>("/get_blockchain_state", {});
+      peakHeight = stateJson.blockchain_state?.peak?.height ?? 0;
+    } catch {}
+    const w = await getWallet(db);
+    await db
+      .update(schema.wallet)
+      .set({ address: "", xchMojos: 0, height: peakHeight || w.height })
+      .where(eq(schema.wallet.id, w.id));
+    const status: IndexerStatus = {
+      ok: true,
+      peakHeight,
+      indexedHeight: peakHeight,
+      syncedAt: new Date().toISOString(),
+      remainingLots: 0,
+    };
+    indexerCache = { at: Date.now(), status };
+    return status;
+  }
   if (indexerCache && Date.now() - indexerCache.at < 15_000)
     return indexerCache.status;
   if (indexerInFlight) return indexerInFlight;

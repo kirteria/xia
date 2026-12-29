@@ -754,7 +754,6 @@ function AddressLink({address,label,onOpen,className=""}:{address:string;label:s
       onClick={onOpen ? (e)=>{e.preventDefault();onOpen(address);} : undefined}>{label}</a>
   );
 }
-const MOCK_ADDRESS = "xch1l8jc54yf3wxxkp0v3w3kl4lgmq52ysyva86d0hzvky05yqv6g77qcy5zaf";
 
 function Inspector({
   coin,
@@ -1049,21 +1048,11 @@ function Brand({ large = false }: { large?: boolean }) {
   const size = large ? "text-4xl" : "text-3xl";
   return (
     <div className="flex items-center gap-2">
-      {/* Original text logo, original size. Two centering shifts,
-          measured on the rendered glyphs: the X sits ~0.07em high
-          against the taller braces, so it moves down that much to
-          sit centered between { and }; and the whole {X} center
-          sits ~0.07em below the XIA cap-height center (the braces
-          hang below the baseline), so the logo moves up that much
-          — its center then matches the title text height, and the
-          logo X lines up exactly with the XIA letters. Same size
-          as before, in the header and on the loading screen. */}
-      <span
-        className={`-translate-y-[0.07em] font-mono ${size} font-bold leading-none text-[#d9e96f]`}
-      >
-        {"{"}
-        <span className="inline-block translate-y-[0.07em]">X</span>
-        {"}"}
+      {/* Original text logo, original size: plain {X} on one
+          baseline, so the X keeps its natural centered height
+          between the braces in header and loading screens. */}
+      <span className={`font-mono ${size} font-bold leading-none text-[#d9e96f]`}>
+        {"{X}"}
       </span>
       <span className={`font-mono ${size} font-bold leading-none text-[#e8eef5]`}>XIA</span>
     </div>
@@ -1237,13 +1226,12 @@ export function App() {
   // Wallet route address: /wallet/user/{address}. Derive it
   // from the pathname too, so a
   // direct load can never fall back to the locked screen.
-  // Own wallet = the connected vault address, or the TEST4
-  // deployer mock while disconnected (plain /wallet and
-  // /wallet/user/{mock} are the mock own wallet, Send XCH
-  // shown, Wallet tab selected). Any other
-  // /wallet/user/{address} is a
-  // public visit: read-only, no Send, Wallet tab not
-  // selected. Same route, different address, different mode.
+  // Own wallet = the connected vault address only. Plain
+  // /wallet while disconnected is the locked Wallet tab.
+  // /wallet/user/{connected} is the own wallet (Send XCH
+  // shown, Wallet tab selected); any other
+  // /wallet/user/{address} is a public visit: read-only,
+  // no Send, Wallet tab not selected.
   const pathnameRoute =
     typeof window === "undefined"
       ? INITIAL_ROUTE
@@ -1269,7 +1257,7 @@ export function App() {
   const [vaultBalance, setVaultBalance] = useState(0);
   const [connectBusy, setConnectBusy] = useState(false);
   const walletConnected = vaultCtx !== null;
-  const ownWalletAddress = vaultCtx?.address ?? MOCK_ADDRESS;
+  const ownWalletAddress = vaultCtx?.address ?? null;
   const isOwnWallet =
     view === "wallet" &&
     (publicRouteAddress === null ||
@@ -2353,49 +2341,6 @@ export function App() {
   // the vault address (never the delegate address), offers and
   // events likewise. Disconnected: plain indexer data.
   const data: State = (() => {
-    if (!vaultCtx && isOwnWallet) {
-      // Mock own wallet (disconnected): TEST4 deployer preview
-      // in the real Wallet layout, so Balance, lots and Send
-      // XCH all show for design editing. Sending still needs a
-      // real connected wallet and rejects without one.
-      const token = rawData.tokens[0];
-      const realLots = rawData.coins.filter(
-        (c) => c.ownerAddress === MOCK_ADDRESS && c.spentHeight === null,
-      );
-      const mockLots: Coin[] =
-        token && realLots.length === 0
-          ? [1, 2, 3].map((n) => ({
-              id: -n,
-              coinId: `mock${n}`.padEnd(66, "0"),
-              ticker: token.ticker,
-              amount: token.mintLot,
-              ownerAddress: MOCK_ADDRESS,
-              ownerLabel: shortAddress(MOCK_ADDRESS),
-              ownerPh: null,
-              isMine: true,
-              puzzleHash: "0".repeat(64),
-              parentCoinId: null,
-              createdHeight: token.createdHeight + n,
-              spentHeight: null,
-              lineageDepth: n,
-            }))
-          : [];
-      return {
-        ...rawData,
-        wallet: { address: MOCK_ADDRESS, xchMojos: 1234500000000 },
-        coins: [
-          ...mockLots,
-          ...rawData.coins.map((c) => ({
-            ...c,
-            isMine: c.ownerAddress === MOCK_ADDRESS,
-          })),
-        ],
-        offers: rawData.offers.map((o) => ({
-          ...o,
-          isMine: o.sellerAddress === MOCK_ADDRESS,
-        })),
-      };
-    }
     if (!vaultCtx?.delegatePh) return rawData;
     const delegateAddress = phToAddress(vaultCtx.delegatePh);
     const delegateShort = shortAddress(delegateAddress);
@@ -4274,19 +4219,10 @@ export function App() {
 
 
   // Public wallet: same Wallet layout, read-only. No Send,
-  // Transfer, Burn or Sell. Mock lots only for TEST4 deployer
-  // preview when that address currently holds none.
+  // Transfer, Burn or Sell.
   const renderPublicWallet = () => {
     const address = publicRouteAddress ?? "";
-    const realLots = data.coins.filter((c) => c.ownerAddress === address && c.spentHeight === null);
-    const isMock = address === MOCK_ADDRESS && realLots.length === 0;
-    const token = data.tokens[0];
-    const lots: Coin[] = isMock && token ? [1,2,3].map((n) => ({
-      id: -n, coinId: `mock${n}`.padEnd(66,"0"), ticker: token.ticker,
-      amount: token.mintLot, ownerAddress: address, ownerLabel: shortAddress(address),
-      ownerPh: null, isMine: false, puzzleHash: "0".repeat(64), parentCoinId: null,
-      createdHeight: token.createdHeight + n, spentHeight: null, lineageDepth: n,
-    })) : realLots;
+    const lots: Coin[] = data.coins.filter((c) => c.ownerAddress === address && c.spentHeight === null);
     const filteredPublicLots = lotQuery
       ? lots.filter(
           (c) =>
@@ -7167,7 +7103,11 @@ export function App() {
         {view === "deploy" && renderDeploy()}
         {view === "explorer" && renderExplorer()}
         {view === "wallet" &&
-          (isOwnWallet ? renderWallet() : renderPublicWallet())}
+          (isOwnWallet
+            ? walletConnected
+              ? renderWallet()
+              : renderLocked("Wallet")
+            : renderPublicWallet())}
         {view === "activity" &&
           (walletConnected ? renderActivity() : renderLocked("Activity"))}
         {view === "docs" && <DocsSection />}

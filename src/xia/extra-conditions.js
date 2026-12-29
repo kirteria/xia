@@ -1,101 +1,10 @@
-/* Cloud Wallet createOffer + extraConditions funding test for XIA.
-   Method from Chia-Network/chia-gaming CloudBlockchainInterface:
-   createOffer offered XCH, requested [], extraConditions = hex
-   serialized CLVM conditions added to ONE maker spend. The maker
-   spend creates a settlement-payments coin; composing that signed
-   maker spend with the custom registry spend + a settlement spend
-   (self-take) executes the custom spend atomically, bound by:
-     (61 ASSERT_COIN_ANNOUNCEMENT <registry mint announcement id>)
-     (64 ASSERT_CONCURRENT_SPEND <registry coin id>)
-   Announcement message = sha256(1 || ticker_id || deploy_id ||
-   owner_ph) exactly as xia_registry.clsp mint emits it, so the
-   Cloud signature can only fund a TEST mint to the vault owner.
-   Only the condition helpers below are used by cloud.ts, which
-   authenticates to Cloud Wallet with OAuth bearer tokens. */
+/* CLVM condition helpers for Chia Cloud Wallet extraConditions
+   composition: minimal CLVM evaluator, maker-spend condition
+   extraction, and offer decoding. Used by cloud.ts, which
+   authenticates to Cloud Wallet with OAuth. */
 (function () {
   "use strict";
-  var C = window.CLVM, X = window.XIA, T = X.TEST;
-  function $(id) { return document.getElementById(id); }
-
-  var VAULT_ADDRESS = "xch1l8jc54yf3wxxkp0v3w3kl4lgmq52ysyva86d0hzvky05yqv6g77qcy5zaf";
-  var vaultPhBytes = C.addressToPuzzleHash(VAULT_ADDRESS);
-  var vaultPh = X.hx(vaultPhBytes);
-  var sagePhBytes = C.hexToBytes(T.ownerPuzzleHash);
-  var LAUNCHER_ID = "0x5c35de3b3e2cb39bc649b8d174ffe3b38535d01fdf554d45abc04764f60ce0b4";
-  var launcherIdBytes = C.hexToBytes(LAUNCHER_ID);
-  var tickerIdBytes = C.sha256(C.utf8Bytes("TEST"));
-  var deployIdBytes = C.hexToBytes("0x2860e42bd0a36e3ec61a73d62e2c9b21f7bec67bb07003a6d31972d959ec397e");
-
-  /* Registry state: TEST 98/100 lots left after vault mint #2
-     (block 9774480). This test mints lot #3 to the vault (98 -> 97)
-     funded by the Cloud maker spend instead of a Sage fee coin. */
-  function record(remaining) {
-    return [tickerIdBytes, 1000n, deployIdBytes, BigInt(remaining), 100n, sagePhBytes];
-  }
-  var REG_COIN = {
-    parent_coin_info: "0x13adf15e5176496fa088ece6b33836ae5a6dd860b65193e39441c55dccac4875",
-    puzzle_hash: X.registryPuzzle(launcherIdBytes, [record(98)]).puzzleHash,
-    amount: 1
-  };
-  var REG_COIN_ID = X.coinIdOf(REG_COIN);
-  /* Lineage proof: grandparent = post-deploy coin (100 left),
-     parent state = record with 99 left. */
-  var LINEAGE_GRANDPARENT = "0x044bc7740fe52b1d55d63001b35f068431d0d056d94c4f93d8bb37611b5324ed";
-
-  var OFFERED = 100000000n; /* 0.0001 XCH settlement coin */
-  var FEE = 100000000n;     /* 0.0001 XCH reserve fee in maker spend */
-  /* Settlement coin pays this back to the vault; the remaining
-     1 mojo funds the new inscription coin. */
-  var SETTLEMENT_CHANGE = OFFERED - 1n;
-
-  var annMsgBytes = C.sha256(C.concatBytes([
-    new Uint8Array([1]), tickerIdBytes, deployIdBytes, vaultPhBytes
-  ]));
-  var annIdBytes = C.sha256(C.concatBytes([C.hexToBytes(REG_COIN_ID), annMsgBytes]));
-  var ANN_MSG = X.hx(annMsgBytes), ANN_ID = X.hx(annIdBytes);
-
-  function conditionHex(opcode, argBytes) {
-    return C.bytesToHex(C.serialize(C.toSExp([opcode, argBytes])));
-  }
-  var COND_ASSERT_ANN = conditionHex(61, annIdBytes);
-  var COND_ASSERT_CONCURRENT = conditionHex(64, C.hexToBytes(REG_COIN_ID));
-
-  function buildRegistrySpend() {
-    var puzzle = X.registryPuzzle(launcherIdBytes, [record(98)]);
-    if (puzzle.puzzleHash !== REG_COIN.puzzle_hash) {
-      throw new Error("registry puzzle hash mismatch: " + puzzle.puzzleHash);
-    }
-    var solution = C.toSExp([1, [0, C.hexToBytes(LINEAGE_GRANDPARENT), [record(99)]],
-      [tickerIdBytes, vaultPhBytes]]);
-    var descendant = X.registryPuzzle(launcherIdBytes, [record(97)]);
-    var insc = X.inscriptionById(tickerIdBytes, 1000n, deployIdBytes, vaultPhBytes);
-    return {
-      spend: { coin: REG_COIN, puzzle_reveal: puzzle.puzzleReveal,
-        solution: X.hx(C.serialize(solution)) },
-      descendantPuzzleHash: descendant.puzzleHash,
-      descendantCoinId: X.coinIdOf({ parent_coin_info: REG_COIN_ID,
-        puzzle_hash: descendant.puzzleHash, amount: 1 }),
-      inscriptionPuzzleHash: insc.puzzleHash,
-      inscriptionCoinId: X.coinIdOf({ parent_coin_info: REG_COIN_ID,
-        puzzle_hash: insc.puzzleHash, amount: 1 })
-    };
-  }
-  var registry = buildRegistrySpend();
-
-  function buildSettlementSpend(makerCoinId) {
-    var coin = { parent_coin_info: makerCoinId,
-      puzzle_hash: X.SETTLEMENT_HASH, amount: Number(OFFERED) };
-    var nonce = X.offerNonce([makerCoinId]);
-    var payment = X.notarizedPayment(nonce, [
-      { phBytes: vaultPhBytes, amount: SETTLEMENT_CHANGE, memos: [vaultPhBytes] }
-    ]);
-    return {
-      coin: coin, coinId: X.coinIdOf(coin),
-      spend: { coin: coin, puzzle_reveal: "0x" + X.SETTLEMENT_HEX,
-        solution: X.hx(C.serialize(C.toSExp([payment.sexp]))) },
-      paymentMessageHash: payment.messageHash
-    };
-  }
+  var C = window.CLVM, X = window.XIA;
 
   /* ---------- minimal CLVM evaluator (no BLS ops) ----------
      Enough for registry + settlement puzzles. Maker (vault) spend
@@ -363,7 +272,7 @@
       var extracted = extractSolutionConditions(spend.solution);
       extracted.forEach(function (c) { c.spendIndex = index; });
       var isVault = spend.coin.puzzle_hash.toLowerCase() ===
-        (vaultPhOverride || vaultPh);
+        vaultPhOverride;
       if (isVault && extracted.length) {
         return { conds: extracted,
           source: "delegated solution (puzzle not evaluable in page: " +
@@ -384,143 +293,6 @@
     }
   }
 
-  function composeAndVerify(makerSpends, aggregatedSignature) {
-    var checks = [];
-    function check(name, ok, detail) {
-      checks.push({ name: name, ok: !!ok, detail: detail || "" });
-      return !!ok;
-    }
-    if (!makerSpends || !makerSpends.length) throw new Error("no maker coin spends in offer");
-
-    var perSpend = makerSpends.map(function (spend, i) {
-      return makerSpendConditions(spend, i);
-    });
-    var makerConds = [];
-    perSpend.forEach(function (p) { makerConds = makerConds.concat(p.conds); });
-    var makerSummary = makerSpends.map(function (spend, i) {
-      return "#" + i + " coin " + X.coinIdOf(spend.coin) + " · " +
-        spend.coin.amount + " mojos · ph " + spend.coin.puzzle_hash +
-        (spend.coin.puzzle_hash.toLowerCase() === vaultPh ? " (vault)" : "") +
-        " · conditions [" +
-        perSpend[i].conds.map(function (c) { return c.opcode; }).join(",") +
-        "] · " + perSpend[i].source;
-    });
-
-    var settlementCreate = makerConds.filter(function (c) {
-      return c.opcode === 51 && condArgHex(c, 0) === X.SETTLEMENT_HASH &&
-        condArgInt(c, 1) === OFFERED;
-    })[0];
-    check("Maker spend creates settlement coin " + OFFERED + " mojos",
-      !!settlementCreate,
-      settlementCreate ? "from maker spend #" + settlementCreate.spendIndex
-        : "no CREATE_COIN settlement " + OFFERED + " in maker conditions " +
-          JSON.stringify(makerConds.map(function (c) { return c.opcode; })));
-    if (!settlementCreate) throw new Error("settlement coin creation not found in maker spend");
-    var makerCoin = makerSpends[settlementCreate.spendIndex].coin;
-    var makerCoinId = X.coinIdOf(makerCoin);
-    check("Maker coin is vault coin", makerCoin.puzzle_hash.toLowerCase() === vaultPh,
-      makerCoinId + " · " + makerCoin.amount + " mojos · ph " + makerCoin.puzzle_hash);
-
-    /* extraConditions must sit on a vault maker spend (the p2 spend
-       Cloud signed), not merely appear inside another spend. */
-    function onVaultSpend(c) {
-      return makerSpends[c.spendIndex].coin.puzzle_hash.toLowerCase() === vaultPh;
-    }
-    var annCond = makerConds.filter(function (c) {
-      return c.opcode === 61 && condArgHex(c, 0) === ANN_ID && onVaultSpend(c);
-    })[0];
-    var concurrentCond = makerConds.filter(function (c) {
-      return c.opcode === 64 && condArgHex(c, 0) === REG_COIN_ID && onVaultSpend(c);
-    })[0];
-    check("extraCondition ASSERT_COIN_ANNOUNCEMENT (61) registry mint on vault spend",
-      !!annCond, ANN_ID + (annCond ? " · spend #" + annCond.spendIndex : " · not found"));
-    check("extraCondition ASSERT_CONCURRENT_SPEND (64) registry coin on vault spend",
-      !!concurrentCond,
-      REG_COIN_ID + (concurrentCond ? " · spend #" + concurrentCond.spendIndex : " · not found"));
-    var reserveFee = makerConds.filter(function (c) {
-        return c.opcode === 52 && onVaultSpend(c);
-      }).reduce(function (sum, c) { return sum + (condArgInt(c, 0) || 0n); }, 0n);
-    check("Maker RESERVE_FEE = " + FEE + " mojos", reserveFee === FEE,
-      "found " + reserveFee + " mojos on vault maker spends");
-
-    /* Vault p2 RECEIVE_MESSAGE (67) needs a singleton SEND_MESSAGE
-       (66) in the same bundle. Only checked when every maker spend
-       evaluated, so a fallback spend cannot false-fail it. */
-    var allEvaluated = perSpend.every(function (p) { return p.source === "CLVM evaluated"; });
-    var receiveCount = makerConds.filter(function (c) { return c.opcode === 67; }).length;
-    var sendCount = makerConds.filter(function (c) { return c.opcode === 66; }).length;
-    if (allEvaluated && receiveCount > 0) {
-      check("Vault RECEIVE_MESSAGE (67) matched by singleton SEND_MESSAGE (66)",
-        sendCount >= receiveCount,
-        receiveCount + " receive · " + sendCount + " send in maker spends");
-    }
-
-    var settlement = buildSettlementSpend(makerCoinId);
-    var regConds = conditionsOfSpend(registry.spend);
-    var setConds = conditionsOfSpend(settlement.spend);
-    function hasCreate(conds, ph, amount) {
-      return conds.some(function (c) {
-        return c.opcode === 51 && condArgHex(c, 0) === ph && condArgInt(c, 1) === amount;
-      });
-    }
-    check("CLVM registry spend creates descendant registry (97 left)",
-      hasCreate(regConds, registry.descendantPuzzleHash, 1n), registry.descendantCoinId);
-    check("CLVM registry spend creates TEST inscription owner vault",
-      hasCreate(regConds, registry.inscriptionPuzzleHash, 1n), registry.inscriptionCoinId);
-    var regAnn = regConds.filter(function (c) { return c.opcode === 60; })[0];
-    check("CLVM registry CREATE_COIN_ANNOUNCEMENT (60) matches maker assert",
-      !!regAnn && condArgHex(regAnn, 0) === ANN_MSG,
-      "message " + (regAnn ? condArgHex(regAnn, 0) : "none") + " · id " + ANN_ID);
-    check("CLVM settlement spend pays vault change " + SETTLEMENT_CHANGE + " mojos",
-      hasCreate(setConds, vaultPh, SETTLEMENT_CHANGE), settlement.coinId);
-    var sigConds = regConds.concat(setConds).filter(function (c) {
-      return c.opcode >= 43 && c.opcode <= 50;
-    });
-    check("Registry + settlement spends need no signature", sigConds.length === 0,
-      sigConds.length ? "AGG_SIG opcodes " + sigConds.map(function (c) { return c.opcode; })
-        : "only maker (Cloud) signature required");
-    var makerSigConds = makerConds.filter(function (c) {
-      return c.opcode >= 43 && c.opcode <= 50;
-    });
-    check("Offer aggregated signature present (96 bytes, non-zero)",
-      !!aggregatedSignature && /^0x[0-9a-f]{192}$/i.test(aggregatedSignature) &&
-        !/^0x0+$/.test(aggregatedSignature),
-      (aggregatedSignature ? aggregatedSignature.slice(0, 26) + "…" : "missing — bundle unsigned") +
-        " · maker AGG_SIG conditions [" +
-        makerSigConds.map(function (c) { return c.opcode; }).join(",") +
-        "] (BLS itself not verified in page; push/mempool verifies)");
-
-    var inputs = makerSpends.reduce(function (s, sp) { return s + BigInt(sp.coin.amount); }, 0n) +
-      1n + OFFERED;
-    var outputs = 0n, unknownSpends = [];
-    makerConds.concat(regConds, setConds).forEach(function (c) {
-      if (c.opcode === 51) outputs += condArgInt(c, 1) || 0n;
-    });
-    perSpend.forEach(function (p, i) {
-      if (p.unknownOutputs != null) outputs += p.unknownOutputs;
-      if (p.unknown) unknownSpends.push(i);
-    });
-    var fee = inputs - outputs;
-    check("Bundle value balance: fee = " + FEE + " mojos",
-      unknownSpends.length === 0 && fee === FEE,
-      "inputs " + inputs + " · outputs " + outputs + " · fee " + fee +
-      " (maker CREATE_COINs from CLVM-evaluated conditions incl. " +
-      "singleton descendant; registry 1 + settlement " + OFFERED + " in, " +
-      "descendant registry + inscription + vault change out)" +
-      (unknownSpends.length
-        ? " · UNKNOWN outputs from maker spend(s) " + unknownSpends.join(",") +
-          " — balance cannot be proven in page"
-        : ""));
-
-    var bundle = {
-      coin_spends: makerSpends.concat([settlement.spend, registry.spend]),
-      aggregated_signature: aggregatedSignature || ("0x" + "00".repeat(96))
-    };
-    return { bundle: bundle, checks: checks, makerCoinId: makerCoinId,
-      settlementCoinId: settlement.coinId, feeMojos: fee.toString(),
-      makerSummary: makerSummary,
-      allOk: checks.every(function (c) { return c.ok; }) };
-  }
 
   /* ---------- offer decode (offer-decode.js) ----------
      Real Chia offer format: bech32m(2-byte version || zlib stream
@@ -545,14 +317,11 @@
   }
 
   window.__xiaExtraConditions = {
-    REG_COIN: REG_COIN, REG_COIN_ID: REG_COIN_ID, ANN_MSG: ANN_MSG, ANN_ID: ANN_ID,
-    COND_ASSERT_ANN: COND_ASSERT_ANN, COND_ASSERT_CONCURRENT: COND_ASSERT_CONCURRENT,
-    registry: registry, buildSettlementSpend: buildSettlementSpend,
     evalSExp: evalSExp, conditionsOfSpend: conditionsOfSpend,
     makerSpendConditions: makerSpendConditions,
-    condArgHex: condArgHex, condArgInt: condArgInt, vaultPh: vaultPh,
+    condArgHex: condArgHex, condArgInt: condArgInt,
     extractSolutionConditions: extractSolutionConditions,
-    composeAndVerify: composeAndVerify, decodeOfferString: decodeOfferString,
+    decodeOfferString: decodeOfferString,
     parseSpendBundleBytes: parseSpendBundleBytes
   };
 

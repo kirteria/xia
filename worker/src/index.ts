@@ -212,12 +212,10 @@ async function health(env: Env) {
   })();
 
   const indexerCheck = (async () => {
-    if (!registryLauncherConfigured) return null;
     return await cachedState(env);
   })();
 
   const priceCheck = (async () => {
-    if (!registryLauncherConfigured) return null;
     return (await runAction(env, "getChiaPrice", {})) as {
       usd: number | null;
       change24h: number | null;
