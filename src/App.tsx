@@ -1640,6 +1640,7 @@ export function App() {
     "idle" | "confirm" | "burning" | "view" | "rejected"
   >("idle");
   const [lotSearch, setLotSearch] = useState("");
+  const [walletLotTab, setWalletLotTab] = useState<"owned" | "deployed">("owned");
 
   // Trade: pair selector centered popup, the order selected into the
   // Buy box, and the lot/price in the Sell box. Sell price null means
@@ -3762,6 +3763,125 @@ export function App() {
     </div>
   );
 
+  // Inscription Lots tabs: Owned | Deployed, 50/50 under the
+  // search bar. Deployed lists tokens this wallet deployed.
+  const renderLotTabs = () => (
+    <div role="tablist" aria-label="Inscription lots" className="mb-2 grid grid-cols-2 border border-[#2b3d5a]">
+      {(["owned", "deployed"] as const).map((tab) => (
+        <button
+          key={tab}
+          type="button"
+          role="tab"
+          aria-selected={walletLotTab === tab}
+          className={`h-10 min-w-0 truncate px-2 font-mono text-sm font-bold ${
+            walletLotTab === tab
+              ? "bg-[#d9e96f] text-[#34445e]"
+              : "bg-transparent text-[#93a5bd] hover:text-[#e8eef5]"
+          }`}
+          onClick={() => setWalletLotTab(tab)}
+        >
+          {tab === "owned" ? "Owned" : "Deployed"}
+        </button>
+      ))}
+    </div>
+  );
+
+  const renderDeployedTokens = (address: string) => {
+    const deployed = data.tokens.filter((t) => t.deployerAddress === address);
+    const filtered = lotQuery
+      ? deployed.filter(
+          (t) =>
+            t.ticker.toLowerCase().includes(lotQuery) ||
+            t.name.toLowerCase().includes(lotQuery) ||
+            (t.deployId ?? "").toLowerCase().includes(lotQuery) ||
+            String(t.createdHeight).includes(lotQuery.replace(/,/g, "")),
+        )
+      : deployed;
+    if (deployed.length === 0)
+      return (
+        <div className="flex min-h-[20rem] flex-1 items-center justify-center px-2 text-center font-mono text-sm text-[#93a5bd] lg:min-h-0">
+          <p>No deployed tokens.</p>
+        </div>
+      );
+    if (filtered.length === 0)
+      return (
+        <div className="flex min-h-[20rem] flex-1 items-center justify-center px-2 lg:min-h-0">
+          <p className="text-center font-mono text-sm text-[#93a5bd]">
+            No deployed tokens match this search.
+          </p>
+        </div>
+      );
+    return (
+      <div className="grid min-h-[20rem] flex-1 content-start gap-2 overflow-y-auto pr-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 min-[2200px]:grid-cols-5 lg:min-h-0">
+        {filtered.map((token) => (
+          <div
+            key={token.id}
+            className="flex h-[160px] flex-col border border-[#2b3d5a] bg-[#101c2d]"
+          >
+            {/* Ticker top-left, top-right nothing. */}
+            <div className="flex items-baseline justify-between gap-2 px-3 py-2.5">
+              <span className="font-mono text-base font-bold leading-none text-[#d9e96f]">
+                {token.ticker}
+              </span>
+            </div>
+            <div className="flex flex-1 items-center px-3">
+              <div className="w-full space-y-3">
+                <div className="flex w-full items-baseline justify-between gap-2 whitespace-nowrap font-mono text-xs font-bold leading-tight">
+                  <span className="text-[#e8eef5]">
+                    Coin{" "}
+                    <span className="font-normal text-[#93a5bd]">
+                      {token.deployId ? trunc(token.deployId, 10) : "—"}
+                    </span>
+                  </span>
+                  <span className="text-[#e8eef5]">
+                    Minted{" "}
+                    <span className="font-normal text-[#93a5bd]">
+                      {fmtInt(token.mintedLots)} / {fmtInt(token.maxLots)}
+                    </span>
+                  </span>
+                </div>
+                <ProgressBar
+                  value={
+                    token.maxLots > 0
+                      ? Math.min(100, (token.mintedLots / token.maxLots) * 100)
+                      : 0
+                  }
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2 px-2.5 pb-2.5 pt-1">
+              <button
+                type="button"
+                className="h-10 min-w-0 truncate border border-[#3a4f6e] bg-transparent px-1 py-2 font-mono text-sm font-bold text-[#e8eef5]"
+                aria-label={`Open Explorer focused on ${token.ticker}`}
+                onClick={() => {
+                  setSelectedTicker(token.ticker);
+                  setExplorerSearch("");
+                  setExplorerFocusTicker(token.ticker);
+                  setView("explorer");
+                }}
+              >
+                Explorer
+              </button>
+              <button
+                type="button"
+                className="h-10 min-w-0 truncate border border-[#d9e96f] bg-transparent px-1 py-2 font-mono text-sm font-bold text-[#d9e96f]"
+                aria-label={`Open Mint focused on ${token.ticker}`}
+                onClick={() => {
+                  setSelectedTicker(token.ticker);
+                  setMintFocusTicker(token.ticker);
+                  setView("mint");
+                }}
+              >
+                Mint
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  };
+
   const renderWallet = () => (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       <div className="grid gap-3 lg:grid-cols-12">
@@ -3904,7 +4024,10 @@ export function App() {
           value={lotSearch}
           onChange={(e) => setLotSearch(e.target.value)}
         />
-        {walletLots.length === 0 ? (
+        {renderLotTabs()}
+        {walletLotTab === "deployed" ? (
+          renderDeployedTokens(data.wallet.address)
+        ) : walletLots.length === 0 ? (
           // Empty state fills the whole Inscription Lots box
           // (full remaining screen height, same size as the lot
           // grid) with its text centered — never a small line
@@ -4155,6 +4278,15 @@ export function App() {
       ownerPh: null, isMine: false, puzzleHash: "0".repeat(64), parentCoinId: null,
       createdHeight: token.createdHeight + n, spentHeight: null, lineageDepth: n,
     })) : realLots;
+    const filteredPublicLots = lotQuery
+      ? lots.filter(
+          (c) =>
+            c.ticker.toLowerCase().includes(lotQuery) ||
+            c.coinId.toLowerCase().includes(lotQuery) ||
+            String(c.amount).includes(lotQuery.replace(/,/g, "")) ||
+            String(c.createdHeight).includes(lotQuery.replace(/,/g, "")),
+        )
+      : lots;
     const offers = data.offers.filter((o) => o.sellerAddress === address && o.status === "open");
     const balance = isMock ? 1234500000000 : 0;
     const last = lastWalletActivity(data.events, address);
@@ -4178,11 +4310,23 @@ export function App() {
           </Panel>
         </div>
         <Panel title="Inscription Lots" className="flex min-h-0 flex-1 flex-col" bodyClassName="flex min-h-0 flex-1 flex-col">
-          {lots.length===0 ? (
+          <input
+            aria-label="Search inscription lots by ticker, coin, amount, or block"
+            className={`${inputCls} mb-2`}
+            placeholder="Search ticker / coin / block"
+            value={lotSearch}
+            onChange={(e) => setLotSearch(e.target.value)}
+          />
+          {renderLotTabs()}
+          {walletLotTab === "deployed" ? (
+            renderDeployedTokens(address)
+          ) : lots.length===0 ? (
             <div className="flex min-h-[20rem] flex-1 items-center justify-center font-mono text-sm text-[#93a5bd]">No inscription lots.</div>
+          ) : filteredPublicLots.length===0 ? (
+            <div className="flex min-h-[20rem] flex-1 items-center justify-center font-mono text-sm text-[#93a5bd]">No inscription lots match this search.</div>
           ) : (
             <div className="grid min-h-[20rem] flex-1 content-start gap-2 overflow-y-auto pr-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 min-[2200px]:grid-cols-5 lg:min-h-0">
-              {lots.map((coin)=>(
+              {filteredPublicLots.map((coin)=>(
                 <div key={coin.id} className="flex h-[160px] flex-col border border-[#2b3d5a] bg-[#101c2d]">
                   <div className="flex items-baseline justify-between gap-2 px-3 py-2.5">
                     <span className="font-mono text-base font-bold text-[#d9e96f]">{coin.ticker}</span>
