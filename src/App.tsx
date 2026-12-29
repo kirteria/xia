@@ -749,18 +749,13 @@ const EMPTY_TOKEN: Token = {
   priceHistory: [],
 };
 
-// Address click -> public XIA wallet; small icon -> Spacescan.
+// Address click -> public XIA wallet. No arrow icon.
 function AddressLink({address,label,onOpen,className=""}:{address:string;label:string;onOpen?:(a:string)=>void;className?:string}) {
   if (!address.startsWith("xch1")) return <span className={className}>{label}</span>;
   return (
-    <span className="inline-flex items-center gap-1">
-      <a href={`/address/${address}`} aria-label={`Address ${label} public wallet`}
-        className={`no-underline outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#d9e96f] ${className}`}
-        onClick={onOpen ? (e)=>{e.preventDefault();onOpen(address);} : undefined}>{label}</a>
-      <a href={`https://www.spacescan.io/address/${address}`} target="_blank" rel="noreferrer"
-        aria-label={`Address ${label} on Spacescan`} title="Spacescan"
-        className="text-[10px] leading-none text-[#93a5bd] no-underline hover:text-[#d9e96f]">↗</a>
-    </span>
+    <a href={`/address/${address}`} aria-label={`Address ${label} public wallet`}
+      className={`no-underline outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#d9e96f] ${className}`}
+      onClick={onOpen ? (e)=>{e.preventDefault();onOpen(address);} : undefined}>{label}</a>
   );
 }
 const MOCK_ADDRESS = "xch1l8jc54yf3wxxkp0v3w3kl4lgmq52ysyva86d0hzvky05yqv6g77qcy5zaf";
@@ -6926,7 +6921,7 @@ export function App() {
         {view === "deploy" && renderDeploy()}
         {view === "explorer" && renderExplorer()}
         {view === "wallet" &&
-          (walletConnected ? renderWallet() : renderLocked("Wallet"))}
+          (routeAddress ? renderPublicWallet() : walletConnected ? renderWallet() : renderLocked("Wallet"))}
         {view === "address" && renderPublicWallet()}
         {view === "activity" &&
           (walletConnected ? renderActivity() : renderLocked("Activity"))}
