@@ -22,7 +22,6 @@ Rules live in Chia puzzles, not in a server database.
 ## Web
 
 - Web: https://usexia.pages.dev
-- Data API: https://data.usexia.workers.dev
 - Wallet: Chia Cloud Wallet OAuth
 
 ## Routes
