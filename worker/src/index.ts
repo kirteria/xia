@@ -1,6 +1,7 @@
 // XIA data API Worker: 
 //
 // Public read API (Docs -> API Reference):
+//   GET /api/health
 //   GET /api/tokens
 //   GET /api/tokens/{ticker}-{coinId}
 //   GET /api/offers?ticker=XIA
@@ -169,6 +170,104 @@ function transactions(state: State, ticker: string | null, status: string | null
     .sort((a, b) => b.block - a.block);
 }
 
+async function health(env: Env) {
+  const registryLauncherConfigured = /^0x[0-9a-fA-F]{64}$/.test(
+    (env.REGISTRY_LAUNCHER_ID ?? "").trim(),
+  );
+
+  const d1Check = (async () => {
+    await env.DB.prepare("SELECT 1 AS ok").first();
+    return true;
+  })();
+
+  const coinsetCheck = (async (): Promise<number | null> => {
+    const base = (env.COINSET_API ?? "").trim().replace(/\/+$/, "");
+    if (!base) return null;
+    const res = await fetch(`${base}/get_blockchain_state`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json().catch(() => null)) as {
+      blockchain_state?: { peak?: { height?: unknown } };
+    } | null;
+    const height = data?.blockchain_state?.peak?.height;
+    return typeof height === "number" && height > 0 ? height : null;
+  })();
+
+  const indexerCheck = (async () => {
+    if (!registryLauncherConfigured) return null;
+    return (await runAction(env, "getState", {})) as State;
+  })();
+
+  const priceCheck = (async () => {
+    if (!registryLauncherConfigured) return null;
+    return (await runAction(env, "getChiaPrice", {})) as {
+      usd: number | null;
+      change24h: number | null;
+      updatedAt: string | null;
+    };
+  })();
+
+  const [d1, coinset, indexer, price] = await Promise.allSettled([
+    d1Check,
+    coinsetCheck,
+    indexerCheck,
+    priceCheck,
+  ]);
+
+  const d1Ok = d1.status === "fulfilled" && d1.value === true;
+  const coinsetHeight =
+    coinset.status === "fulfilled" ? coinset.value : null;
+  const coinsetOk = coinsetHeight !== null;
+  const state = indexer.status === "fulfilled" ? indexer.value : null;
+  const registryLineageReachable = Boolean(
+    state?.indexer.ok && state.registry,
+  );
+  const indexerOk = registryLineageReachable;
+  const priceData = price.status === "fulfilled" ? price.value : null;
+  const priceOk = Boolean(
+    priceData && typeof priceData.usd === "number" && priceData.usd > 0,
+  );
+  const latestBlock =
+    coinsetHeight ??
+    (state?.indexer.peakHeight && state.indexer.peakHeight > 0
+      ? state.indexer.peakHeight
+      : state?.height && state.height > 0
+        ? state.height
+        : null);
+  const ok =
+    registryLauncherConfigured &&
+    d1Ok &&
+    coinsetOk &&
+    indexerOk &&
+    priceOk &&
+    latestBlock !== null;
+
+  return {
+    status: ok ? "ok" : "degraded",
+    timestamp: new Date().toISOString(),
+    api: { ok: true },
+    indexer: {
+      ok: indexerOk,
+      registry_lineage_reachable: registryLineageReachable,
+      indexed_height: state?.indexer.indexedHeight || null,
+      synced_at: state?.indexer.syncedAt ?? null,
+    },
+    d1: { ok: d1Ok },
+    coinset: { ok: coinsetOk, latest_block: coinsetHeight },
+    price: {
+      ok: priceOk,
+      usd: priceData?.usd ?? null,
+      updated_at: priceData?.updatedAt ?? null,
+    },
+    latest_block: latestBlock,
+    registry_launcher_configured: registryLauncherConfigured,
+  };
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -177,6 +276,10 @@ export default {
     if (request.method === "OPTIONS")
       return new Response(null, { status: 204, headers: cors(origin) });
     try {
+      if (path === "/api/health" && request.method === "GET") {
+        const result = await health(env);
+        return json(result, result.status === "ok" ? 200 : 503, origin);
+      }
       // Frontend endpoints
       if (path === "/api/state")
         return json(await runAction(env, "getState", {}), 200, origin);
