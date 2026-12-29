@@ -1,4 +1,4 @@
-// XIA data API Worker: https://data.usexia.workers.dev
+// XIA data API Worker: 
 //
 // Public read API (Docs -> API Reference):
 //   GET /api/tokens

@@ -1,6 +1,6 @@
 // Frontend -> Worker data API client.
 // Pages: https://usexia.pages.dev
-// Worker: https://data.usexia.workers.dev (override VITE_API_BASE)
+// Worker:  (override VITE_API_BASE)
 import type { Actions } from "../worker/src/xia-actions";
 
 export type ApiResponse<
@@ -18,7 +18,7 @@ export type ApiRequest<
 
 const API_BASE =
   (import.meta.env.VITE_API_BASE as string | undefined) ??
-  "https://data.usexia.workers.dev";
+  "";
 
 async function call<T>(path: string, body?: unknown): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
