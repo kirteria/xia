@@ -1474,6 +1474,35 @@ export function App() {
     refetchInterval: 15_000,
   });
   useEffect(() => { setFeeMojos(feeEstimate.data?.feeMojos); }, [feeEstimate.data?.feeMojos]);
+  // Footer Indexing... pulse: a new block or a gas fee change
+  // flips the footer to blinking Indexing... for a short beat,
+  // then it settles back to Indexed (a pending action keeps it
+  // blinking the whole time — see the footer status below).
+  const [indexingPulse, setIndexingPulse] = useState(false);
+  const indexingPulseTimerRef = useRef<number | null>(null);
+  const pulseIndexing = () => {
+    setIndexingPulse(true);
+    if (indexingPulseTimerRef.current !== null) {
+      window.clearTimeout(indexingPulseTimerRef.current);
+    }
+    indexingPulseTimerRef.current = window.setTimeout(() => {
+      indexingPulseTimerRef.current = null;
+      setIndexingPulse(false);
+    }, 2000);
+  };
+  // Gas fee change pulses Indexing...; the first estimate seen
+  // is not a change, and a missing estimate never pulses.
+  const prevFeeRef = useRef<number | null>(null);
+  useEffect(() => {
+    const fee = feeEstimate.data?.feeMojos;
+    if (typeof fee !== "number") return;
+    const prev = prevFeeRef.current;
+    prevFeeRef.current = fee;
+    if (prev === null || fee === prev) return;
+    pulseIndexing();
+    // pulseIndexing reads setters/refs only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [feeEstimate.data?.feeMojos]);
   // Real header hash + timestamp for the Explorer blocks, from
   // Coinset through the server action, refreshed in the
   // background on every tab as the peak moves. Heights are the
@@ -1523,6 +1552,8 @@ export function App() {
     const prev = prevPeakRef.current;
     prevPeakRef.current = peakHeight;
     if (prev === 0 || peakHeight <= prev) return;
+    // A new block appeared: footer shows blinking Indexing...
+    pulseIndexing();
     setNewBlockHeight(peakHeight);
     const timer = setTimeout(() => setNewBlockHeight(0), 700);
     return () => clearTimeout(timer);
@@ -7075,8 +7106,13 @@ export function App() {
           .slice(0, 10)
       : [];
 
-    // Inscriptions is the total global inscription coins ever
-    // created: every mint and every descendant counts once.
+    // Inscriptions is the real total inscription count: every
+    // token deployed counts 1, every lot minted counts 1 —
+    // same deploy + mint counting as the Latest Block rows.
+    // A deployed-but-unminted token therefore reads 1, not 0.
+    const totalInscriptions =
+      data.tokens.length +
+      data.tokens.reduce((sum, t) => sum + t.mintedLots, 0);
     const stats: { label: string; value: string; blink?: boolean }[] = [
       {
         label: "Chia Price (USD)",
@@ -7090,7 +7126,7 @@ export function App() {
       },
       { label: "Last Block", value: fmtInt(data.height), blink: true },
       { label: "Marketcap (XCH)", value: `${fmtVolume(marketcapXch)} XCH` },
-      { label: "Inscriptions", value: fmtInt(data.coins.length) },
+      { label: "Inscriptions", value: fmtInt(totalInscriptions) },
     ];
 
     // Inspector popup for the Latest Tokens ticker that was
@@ -7894,12 +7930,14 @@ export function App() {
     );
   };
 
-  // Footer indexer status: blinking dot + Indexing... while the
-  // state is (re)loading or a bundle sits in the mempool waiting
-  // to land; steady dot + Indexed once everything is in.
+  // Footer indexer status (Master): blinking dot + Indexing...
+  // when a new block appears, when the gas fee changes, and
+  // while any mint/deploy/buy/sell/burn/etc action sits in
+  // Pending status; steady dot + Indexed otherwise.
   const indexing =
     !data.indexer.ok ||
-    state.isFetching ||
+    indexingPulse ||
+    pendingTxs.some((row) => row.status === "Pending") ||
     pendingFlows.some(
       (f) => f.stage === "mempool" || f.stage === "view",
     );
@@ -8015,7 +8053,9 @@ export function App() {
               indexing ? " xia-dot-blink" : ""
             }`}
           />
-          {indexing ? "Indexing..." : "Indexed"}
+          <span className={indexing ? "xia-dot-blink" : undefined}>
+            {indexing ? "Indexing..." : "Indexed"}
+          </span>
         </p>
         <p className="min-w-0 whitespace-nowrap text-[#93a5bd]">
           Gas{" "}
