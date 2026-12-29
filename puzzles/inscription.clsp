@@ -1,0 +1,111 @@
+;; XIA inscription puzzle v5 (Cloud delegate owner compatible)
+;; v5 change vs v3: owner condition 65 ASSERT_CONCURRENT_PUZZLE passes
+;; through in transfer and burn, and burn authorization is either at
+;; least one AGG_SIG_* (Sage/standard owner) OR the full delegate
+;; announcement set (61 ASSERT_COIN_ANNOUNCEMENT + 63
+;; ASSERT_PUZZLE_ANNOUNCEMENT + 65 ASSERT_CONCURRENT_PUZZLE), which the
+;; Cloud delegate owner puzzle emits and consensus satisfies only inside
+;; the Cloud-approved maker bundle. CREATE_COIN handling is unchanged:
+;; transfer exactly one amount-1 descendant, burn zero CREATE_COIN,
+;; ticker/lot/deploy stay curried into descendant. Owner ph may be a
+;; standard p2 ph, another Cloud user's delegate ph, or settlement ph.
+;; Curried: MOD_HASH TICKER_ID LOT_AMOUNT DEPLOY_ID OWNER_PUZZLE_HASH
+;; Solution: (mode owner_puzzle owner_solution)
+;;   mode 0 = transfer / offer: exactly one inner CREATE_COIN amount 1,
+;;            morphed to descendant inscription (same ticker/lot/deploy, new owner)
+;;   mode 1 = burn: owner-signed, NO CREATE_COIN at all, no descendant.
+;;            Coin is spent; its 1 mojo joins bundle value (change/fee).
+(mod (MOD_HASH TICKER_ID LOT_AMOUNT DEPLOY_ID OWNER_PUZZLE_HASH
+      mode owner_puzzle owner_solution)
+  (include condition_codes.clib)
+  (include sha256tree.clib)
+  (include curry_and_treehash.clib)
+
+  (defun descendant-hash (MOD_HASH TICKER_ID LOT_AMOUNT DEPLOY_ID new_owner_ph)
+    (puzzle-hash-of-curried-function MOD_HASH
+      (sha256tree new_owner_ph)
+      (sha256tree DEPLOY_ID)
+      (sha256tree LOT_AMOUNT)
+      (sha256tree TICKER_ID)
+      (sha256tree MOD_HASH)))
+
+  (defun is-sig (opcode)
+    (any (= opcode 43) (= opcode 44) (= opcode 45) (= opcode 46)
+         (= opcode 47) (= opcode 48) (= opcode 49) (= opcode 50)))
+
+  (defun allowed (opcode)
+    (if (any (is-sig opcode)
+             (= opcode 60) (= opcode 61) (= opcode 62) (= opcode 63)
+             (= opcode 65) (= opcode 66) (= opcode 67))
+        1 (x)))
+
+  ;; transfer/offer morph: result = (create_count . conditions)
+  (defun morph-one (MOD_HASH TICKER_ID LOT_AMOUNT DEPLOY_ID cond rest-result)
+    (if (= (f cond) CREATE_COIN)
+        (if (= (f (r (r cond))) 1)
+            (c (+ 1 (f rest-result))
+               (c (list CREATE_COIN
+                        (descendant-hash MOD_HASH TICKER_ID LOT_AMOUNT DEPLOY_ID (f (r cond)))
+                        1
+                        (list (f (r cond))))
+                  (r rest-result)))
+            (x))
+        (if (allowed (f cond))
+            (c (f rest-result) (c cond (r rest-result)))
+            (x))))
+
+  (defun morph (MOD_HASH TICKER_ID LOT_AMOUNT DEPLOY_ID conditions)
+    (if conditions
+        (morph-one MOD_HASH TICKER_ID LOT_AMOUNT DEPLOY_ID
+                   (f conditions)
+                   (morph MOD_HASH TICKER_ID LOT_AMOUNT DEPLOY_ID (r conditions)))
+        (c 0 ())))
+
+  ;; burn morph: result = ((sig_count . delegate_auth_bits) . conditions);
+  ;; any CREATE_COIN fails, so burn+descendant (or burn+any new coin from
+  ;; this spend) is impossible. Delegate auth bits: 61 -> 1, 63 -> 2,
+  ;; 65 -> 4; full set = 7. Bits only record presence; consensus checks
+  ;; the announcement/concurrent conditions themselves, and the revealed
+  ;; owner puzzle hash must match the curried owner ph, so an attacker
+  ;; cannot inject these conditions into a standard-owner coin.
+  (defun auth-bit (opcode)
+    (if (= opcode 61) 1
+        (if (= opcode 63) 2
+            (if (= opcode 65) 4 0))))
+
+  (defun burn-one (cond rest-result)
+    (if (= (f cond) CREATE_COIN)
+        (x)
+        (if (allowed (f cond))
+            (c (c (+ (if (is-sig (f cond)) 1 0) (f (f rest-result)))
+                  (logior (auth-bit (f cond)) (r (f rest-result))))
+               (c cond (r rest-result)))
+            (x))))
+
+  (defun burn-morph (conditions)
+    (if conditions
+        (burn-one (f conditions) (burn-morph (r conditions)))
+        (c (c 0 0) ())))
+
+  (defun finish-transfer (result)
+    (if (= (f result) 1)
+        (c (list ASSERT_MY_AMOUNT 1) (r result))
+        (x)))
+
+  ;; burn must be explicitly owner-authorized: at least one AGG_SIG_*
+  ;; condition, or the full delegate set 61+63+65, from the revealed owner
+  ;; puzzle (whose hash already matched curried owner).
+  (defun finish-burn (result)
+    (if (any (f (f result)) (= (r (f result)) 7))
+        (c (list ASSERT_MY_AMOUNT 1) (r result))
+        (x)))
+
+  (if (= (sha256tree owner_puzzle) OWNER_PUZZLE_HASH)
+      (if (= mode 0)
+          (finish-transfer (morph MOD_HASH TICKER_ID LOT_AMOUNT DEPLOY_ID
+                                  (a owner_puzzle owner_solution)))
+          (if (= mode 1)
+              (finish-burn (burn-morph (a owner_puzzle owner_solution)))
+              (x)))
+      (x))
+)

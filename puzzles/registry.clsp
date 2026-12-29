@@ -1,0 +1,301 @@
+;; XIA global deploy registry singleton v4
+;; v4 changes vs v3 (paired with inscription v3, unchanged):
+;;   - deploy sets mint_price_mojos (>=0, 0 = free mint; chain coin-amount
+;;     validation bounds payment coin amount) and
+;;     max_per_wallet lots (0 = unlimited, else 1..total_lots).
+;;   - record: (ticker_id lot_amount deploy_id remaining_lots total_lots
+;;              deployer_ph mint_price_mojos max_per_wallet minter_counts)
+;;     minter_counts = list of (minter_owner_ph count), tracked only when
+;;     max_per_wallet > 0 (empty list when unlimited, saving state).
+;;     State growth: one ~35-byte entry per distinct minter per capped
+;;     ticker, curried into every descendant registry coin, so reveal size
+;;     and spend cost grow with distinct minters. Sybil limit: a new
+;;     address is a new wallet; max_per_wallet cannot stop address farming.
+;;   - deploy announcement binds every field:
+;;       sha256tree(("XIA4DEPLOY" ticker_id deploy_id lot_amount
+;;                   total_supply deployer_ph mint_price max_per_wallet))
+;;   - mint announcement binds:
+;;       sha256tree(("XIA4MINT" ticker_id deploy_id lot_amount
+;;                   minter_owner_ph mint_price max_per_wallet deployer_ph))
+;;   - payment (strong binding, audited): a payer announcement alone is
+;;     NOT sufficient -- a self-signing minter could emit
+;;     CREATE_COIN_ANNOUNCEMENT without any payment coin, and the chain
+;;     cannot see that the announcement spend created payment. So v4 does
+;;     not use payer announcements at all. Instead the registry spend
+;;     itself emits, when mint_price > 0:
+;;       CREATE_COIN deployer_ph mint_price (hint deployer_ph)
+;;     alongside descendant registry (1) and inscription (1). Price and
+;;     deployer come from the curried record, so a composer cannot drop,
+;;     reduce, or redirect payment; bundle value balance then forces the
+;;     bundle inputs to cover mint_price + 1 (inscription) beyond the
+;;     registry coin's own 1 mojo, or the bundle is invalid on chain.
+;;     Anyone may fund it (normally the minter); payment coin is created
+;;     by the registry coin, parent = registry coin id, exactly once.
+;;     Cloud createOffer: extraConditions unchanged (61 assert registry
+;;     mint announcement + 64 concurrent registry coin); offered amount
+;;     must be >= mint_price + 1, settlement returns
+;;     offered - mint_price - 1 to the vault. No CREATE_COIN extraCondition
+;;     needed, so no reliance on Cloud accepting one. Sage: funder coin
+;;     covers mint_price + 1 + fee, takes change. Price 0: no payment
+;;     coin created (no zero-amount coin).
+;;   - max_per_wallet integrity: counts live in curried STATE, descendant
+;;     state is computed by this puzzle (never supplied), lineage proof
+;;     binds parent registry coin, so counts cannot be reset or edited.
+;;     Canonical state starts counts = (); counts-update appends an owner
+;;     only when absent and increments the single existing entry, so no
+;;     duplicate minter entries can arise in canonical lineage. Count is
+;;     checked < max before increment and max <= total_lots, remaining
+;;     decrements each mint, so count <= max <= total_lots: no overflow.
+;;
+;; One canonical registry coin (1 mojo) serializes every deploy and mint.
+;; No owner key: anyone may deploy a new ticker (first deploy wins forever)
+;; and anyone may mint one lot while remaining lots > 0 and, for capped
+;; tickers, their wallet count is below max_per_wallet. Price/max are
+;; immutable after deploy (curried in state, no update mode).
+;;
+;; Curried: MOD_HASH INSC_MOD_HASH LAUNCHER_ID STATE (as v3).
+;; Solution: (mode lineage_proof op_args) (lineage proof as v3).
+;;   mode 0 deploy: op_args = (ticker ticker_len lot_amount total_supply
+;;                             deployer_ph mint_price_mojos max_per_wallet)
+;;   mode 1 mint:   op_args = (ticker_id minter_owner_ph)
+;;
+;; Value flow: registry in 1, descendant out 1, inscription out 1 (mint).
+;; Minter/funder pays 1 mojo + fee + mint_price (to deployer) in bundle.
+;; Burn does NOT restore remaining lots or wallet count.
+(mod (MOD_HASH INSC_MOD_HASH LAUNCHER_ID STATE
+      mode lineage_proof op_args)
+  (include condition_codes.clib)
+  (include sha256tree.clib)
+  (include curry_and_treehash.clib)
+
+  (defun-inline not1 (x) (if x 0 1))
+
+  ;; list index access; avoids deep nested f/r compiler path issues
+  (defun at (lst idx)
+    (if idx
+        (at (r lst) (- idx 1))
+        (f lst)))
+
+  (defun registry-hash (MOD_HASH INSC_MOD_HASH LAUNCHER_ID state)
+    (puzzle-hash-of-curried-function MOD_HASH
+      (sha256tree state)
+      (sha256tree LAUNCHER_ID)
+      (sha256tree INSC_MOD_HASH)
+      (sha256tree MOD_HASH)))
+
+  (defun inscription-hash (INSC_MOD_HASH ticker_id lot_amount deploy_id owner_ph)
+    (puzzle-hash-of-curried-function INSC_MOD_HASH
+      (sha256tree owner_ph)
+      (sha256tree deploy_id)
+      (sha256tree lot_amount)
+      (sha256tree ticker_id)
+      (sha256tree INSC_MOD_HASH)))
+
+  (defun coin-id-1 (parent_id puzzle_hash)
+    (sha256 parent_id puzzle_hash 1))
+
+  (defun is-32 (atom32)
+    (= (substr atom32 0 32) atom32))
+
+  (defun is-letter (byte)
+    (* (not1 (> 65 byte)) (not1 (> byte 90))))
+
+  (defun is-digit (byte)
+    (* (not1 (> 48 byte)) (not1 (> byte 57))))
+
+  (defun validate-ticker (ticker ticker_len index rebuilt)
+    (if (> ticker_len index)
+        (if (if (= index 0)
+                (is-letter (+ (substr ticker index (+ index 1)) 0))
+                (any (is-letter (+ (substr ticker index (+ index 1)) 0))
+                     (is-digit (+ (substr ticker index (+ index 1)) 0))))
+            (validate-ticker ticker ticker_len (+ index 1)
+                             (concat rebuilt (substr ticker index (+ index 1))))
+            (x))
+        (if (* (not1 (> 1 ticker_len)) (not1 (> ticker_len 10)) (= rebuilt ticker))
+            1
+            (x))))
+
+  (defun ticker-exists (state ticker_id)
+    (if state
+        (if (= (f (f state)) ticker_id)
+            1
+            (ticker-exists (r state) ticker_id))
+        0))
+
+  (defun append-record (state record)
+    (if state
+        (c (f state) (append-record (r state) record))
+        (c record ())))
+
+  ;; minter_counts: list of (owner_ph count); fails when owner at max.
+  ;; Appends owner only when absent, increments the single existing
+  ;; entry otherwise, so canonical lineage has no duplicate entries.
+  (defun counts-update (counts owner_ph max_per_wallet)
+    (if counts
+        (if (= (f (f counts)) owner_ph)
+            (if (> max_per_wallet (at (f counts) 1))
+                (c (list owner_ph (+ (at (f counts) 1) 1)) (r counts))
+                (x))
+            (c (f counts) (counts-update (r counts) owner_ph max_per_wallet)))
+        (list (list owner_ph 1))))
+
+  (defun new-counts (record owner_ph)
+    (if (at record 7)
+        (counts-update (at record 8) owner_ph (at record 7))
+        ""))
+
+  (defun new-record (record owner_ph)
+    (list (at record 0)
+          (at record 1)
+          (at record 2)
+          (- (at record 3) 1)
+          (at record 4)
+          (at record 5)
+          (at record 6)
+          (at record 7)
+          (new-counts record owner_ph)))
+
+  (defun mint-rest (head result)
+    (c (f result) (c head (r result))))
+
+  ;; returns (record . new_state); fails unknown ticker, remaining 0,
+  ;; or wallet at max_per_wallet.
+  (defun mint-upd (state ticker_id owner_ph)
+    (if state
+        (if (= (f (f state)) ticker_id)
+            (if (> (at (f state) 3) 0)
+                (c (f state) (c (new-record (f state) owner_ph) (r state)))
+                (x))
+            (mint-rest (f state) (mint-upd (r state) ticker_id owner_ph)))
+        (x)))
+
+  (defun parent-coin-id (MOD_HASH INSC_MOD_HASH LAUNCHER_ID STATE lineage_proof)
+    (if (f lineage_proof)
+        (if STATE
+            (x)
+            LAUNCHER_ID)
+        (coin-id-1 (at lineage_proof 1)
+                   (registry-hash MOD_HASH INSC_MOD_HASH LAUNCHER_ID
+                                  (at lineage_proof 2)))))
+
+  (defun this-coin-id (MOD_HASH INSC_MOD_HASH LAUNCHER_ID STATE lineage_proof)
+    (coin-id-1 (parent-coin-id MOD_HASH INSC_MOD_HASH LAUNCHER_ID STATE lineage_proof)
+               (registry-hash MOD_HASH INSC_MOD_HASH LAUNCHER_ID STATE)))
+
+  (defun base-conditions (MOD_HASH INSC_MOD_HASH LAUNCHER_ID STATE lineage_proof)
+    (list (list ASSERT_MY_PARENT_ID
+                (parent-coin-id MOD_HASH INSC_MOD_HASH LAUNCHER_ID STATE lineage_proof))
+          (list ASSERT_MY_AMOUNT 1)
+          (list ASSERT_MY_COIN_ID
+                (this-coin-id MOD_HASH INSC_MOD_HASH LAUNCHER_ID STATE lineage_proof))))
+
+  (defun deploy-msg (ticker_id deploy_id lot supply deployer price maxw)
+    (sha256tree (list "XIA4DEPLOY" ticker_id deploy_id lot supply deployer price maxw)))
+
+  (defun mint-msg (ticker_id deploy_id lot owner price maxw deployer)
+    (sha256tree (list "XIA4MINT" ticker_id deploy_id lot owner price maxw deployer)))
+
+  (defun deploy-valid-a (op_args)
+    (* (validate-ticker (at op_args 0) (at op_args 1) 0 "")
+       (not1 (> 100 (at op_args 2)))
+       (not1 (> 1000 (at op_args 3)))
+       (= (at op_args 3) (* (/ (at op_args 3) (at op_args 2)) (at op_args 2)))
+       (is-32 (at op_args 4))))
+
+  (defun deploy-valid-b (STATE op_args)
+    (* (not1 (> 1 (+ (at op_args 5) 1)))
+       (not1 (> 1 (+ (at op_args 6) 1)))
+       (not1 (> (at op_args 6) (/ (at op_args 3) (at op_args 2))))
+       (not1 (ticker-exists STATE (sha256 (at op_args 0))))))
+
+  (defun deploy-id (MOD_HASH INSC_MOD_HASH LAUNCHER_ID STATE lineage_proof op_args)
+    (sha256 (sha256 (at op_args 0))
+            (at op_args 4)
+            (this-coin-id MOD_HASH INSC_MOD_HASH LAUNCHER_ID STATE lineage_proof)))
+
+  (defun deploy-record (MOD_HASH INSC_MOD_HASH LAUNCHER_ID STATE lineage_proof op_args)
+    (list (sha256 (at op_args 0))
+          (at op_args 2)
+          (deploy-id MOD_HASH INSC_MOD_HASH LAUNCHER_ID STATE lineage_proof op_args)
+          (/ (at op_args 3) (at op_args 2))
+          (/ (at op_args 3) (at op_args 2))
+          (at op_args 4)
+          (at op_args 5)
+          (at op_args 6)
+          ""))
+
+  (defun deploy (MOD_HASH INSC_MOD_HASH LAUNCHER_ID STATE lineage_proof op_args)
+    ;; op_args = (ticker ticker_len lot_amount total_supply deployer_ph
+    ;;            mint_price_mojos max_per_wallet)
+    (if (* (deploy-valid-a op_args) (deploy-valid-b STATE op_args))
+        (c (list CREATE_COIN
+                 (registry-hash MOD_HASH INSC_MOD_HASH LAUNCHER_ID
+                                (append-record
+                                  STATE
+                                  (deploy-record MOD_HASH INSC_MOD_HASH LAUNCHER_ID
+                                                 STATE lineage_proof op_args)))
+                 1
+                 (list LAUNCHER_ID))
+           (c (list CREATE_COIN_ANNOUNCEMENT
+                    (deploy-msg (sha256 (at op_args 0))
+                                (deploy-id MOD_HASH INSC_MOD_HASH LAUNCHER_ID
+                                           STATE lineage_proof op_args)
+                                (at op_args 2)
+                                (at op_args 3)
+                                (at op_args 4)
+                                (at op_args 5)
+                                (at op_args 6)))
+              (base-conditions MOD_HASH INSC_MOD_HASH LAUNCHER_ID STATE lineage_proof)))
+        (x)))
+
+  (defun mint-conditions-rest (MOD_HASH INSC_MOD_HASH LAUNCHER_ID STATE lineage_proof op_args update)
+    (c (list CREATE_COIN
+             (registry-hash MOD_HASH INSC_MOD_HASH LAUNCHER_ID (r update))
+             1
+             (list LAUNCHER_ID))
+       (c (list CREATE_COIN
+                (inscription-hash INSC_MOD_HASH
+                                  (at op_args 0)
+                                  (at (f update) 1)
+                                  (at (f update) 2)
+                                  (at op_args 1))
+                1
+                (list (at op_args 1)))
+          (c (list CREATE_COIN_ANNOUNCEMENT
+                   (mint-msg (at op_args 0)
+                             (at (f update) 2)
+                             (at (f update) 1)
+                             (at op_args 1)
+                             (at (f update) 6)
+                             (at (f update) 7)
+                             (at (f update) 5)))
+             (base-conditions MOD_HASH INSC_MOD_HASH LAUNCHER_ID STATE lineage_proof)))))
+
+  (defun mint-conditions (MOD_HASH INSC_MOD_HASH LAUNCHER_ID STATE lineage_proof op_args update)
+    ;; Price > 0: registry itself creates payment coin to deployer,
+    ;; exactly once, amount/destination from curried record.
+    (if (at (f update) 6)
+        (c (list CREATE_COIN
+                 (at (f update) 5)
+                 (at (f update) 6)
+                 (list (at (f update) 5)))
+           (mint-conditions-rest MOD_HASH INSC_MOD_HASH LAUNCHER_ID STATE
+                                 lineage_proof op_args update))
+        (mint-conditions-rest MOD_HASH INSC_MOD_HASH LAUNCHER_ID STATE
+                              lineage_proof op_args update)))
+
+  (defun mint (MOD_HASH INSC_MOD_HASH LAUNCHER_ID STATE lineage_proof op_args)
+    ;; op_args = (ticker_id minter_owner_ph)
+    (if (* (is-32 (at op_args 0)) (is-32 (at op_args 1)))
+        (mint-conditions MOD_HASH INSC_MOD_HASH LAUNCHER_ID STATE lineage_proof
+                         op_args
+                         (mint-upd STATE (at op_args 0) (at op_args 1)))
+        (x)))
+
+  (if (= mode 0)
+      (deploy MOD_HASH INSC_MOD_HASH LAUNCHER_ID STATE lineage_proof op_args)
+      (if (= mode 1)
+          (mint MOD_HASH INSC_MOD_HASH LAUNCHER_ID STATE lineage_proof op_args)
+          (x)))
+)
