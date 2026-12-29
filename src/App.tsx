@@ -698,7 +698,8 @@ function Chart({ token }: { token: Token | null }) {
 
 // Deployed but nobody minted yet: no inscription coin exists, so
 // the inspector shows the same list with template values —
-// Coin ID null, Ticker / Amount is the mint lot, Last Owner is
+// Coin ID is the token deploy id (the API coin_id), Ticker /
+// Amount is the mint lot, Last Owner is
 // the deployer, Last Puzzle is the deterministic template hash
 // for that ticker / lot / deployer, Parent Coin null (mint),
 // Created Height is the block deployed, Spent Height null,
@@ -721,7 +722,7 @@ const templatePuzzleHash = (seed: string) => {
 };
 const unmintedCoin = (token: Token, creatorAddress: string): Coin => ({
   id: 0,
-  coinId: "null",
+  coinId: token.deployId ?? "null",
   ticker: token.ticker,
   amount: token.mintLot,
   ownerAddress: creatorAddress,
@@ -811,11 +812,13 @@ function Inspector({
   // template, where no coin exists yet). Deployer stays fixed.
   const ownerAddress = coin.isMine ? walletAddress || coin.ownerAddress : coin.ownerAddress;
   // Clickable values go to Spacescan, plain text color, never
-  // lime and never underlined. The unminted template has no
-  // real coin, so its Coin ID / Last Puzzle stay plain text and
-  // the copy icon is disabled, like Trade with no offer.
+  // lime and never underlined. The unminted template shows the
+  // token deploy id as Coin ID (copyable), but it is not a coin
+  // yet, so Coin ID / Last Puzzle stay plain text, no Spacescan.
   const realCoin = /^0x[0-9a-fA-F]{64}$/.test(coin.coinId);
-  const puzzleAddress = realCoin ? puzzleHashToAddress(coin.puzzleHash) : null;
+  const isTemplate = coin.id === 0;
+  const puzzleAddress =
+    realCoin && !isTemplate ? puzzleHashToAddress(coin.puzzleHash) : null;
   const linkCls =
     "text-[#e8eef5] no-underline outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#d9e96f]";
   const spacescanLink = (href: string, label: string, ariaLabel: string) => (
@@ -867,7 +870,7 @@ function Inspector({
     [
       "Coin ID",
       <span key="coin-id" className="flex items-center justify-end gap-1">
-        {realCoin ? (
+        {realCoin && !isTemplate ? (
           spacescanLink(
             `https://www.spacescan.io/coin/${coin.coinId}`,
             trunc(coin.coinId, 22),
@@ -6713,8 +6716,10 @@ export function App() {
 
     // Latest real Chia blocks, continuous from the peak, newest
     // first — every block, not only blocks with inscriptions.
-    // Inscription counts only inscription coins created in that
-    // block, so a block with none reads 0. Older XIA activity
+    // Inscriptions counts deploy + mint events in that block:
+    // a token deployed there counts 1, each lot minted there
+    // (lineage depth 0) counts 1. Transfer/buy descendants do
+    // not recount. A block with none reads 0. Older XIA activity
     // heights stay in the set so search can still find them; the
     // 50-row slice keeps the unsearched list the latest 50. Hash
     // and time are the real header values from Coinset.
@@ -6732,10 +6737,11 @@ export function App() {
     };
     for (const coin of data.coins) {
       touchBlock(coin.createdHeight);
-      inscriptionsCreated.set(
-        coin.createdHeight,
-        (inscriptionsCreated.get(coin.createdHeight) ?? 0) + 1,
-      );
+      if (coin.lineageDepth === 0)
+        inscriptionsCreated.set(
+          coin.createdHeight,
+          (inscriptionsCreated.get(coin.createdHeight) ?? 0) + 1,
+        );
       if (coin.spentHeight !== null) touchBlock(coin.spentHeight);
     }
     for (const offer of data.offers) {
@@ -6748,7 +6754,13 @@ export function App() {
       if (bid.cancelledHeight !== null) touchBlock(bid.cancelledHeight);
       if (bid.filledHeight !== null) touchBlock(bid.filledHeight);
     }
-    for (const token of data.tokens) touchBlock(token.createdHeight);
+    for (const token of data.tokens) {
+      touchBlock(token.createdHeight);
+      inscriptionsCreated.set(
+        token.createdHeight,
+        (inscriptionsCreated.get(token.createdHeight) ?? 0) + 1,
+      );
+    }
     for (const event of data.events) touchBlock(event.height);
     const recordByHeight = new Map(
       (blockRecords.data?.records ?? []).map((r) => [r.height, r]),

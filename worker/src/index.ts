@@ -429,7 +429,7 @@ export default {
           const records = (await runAction(env,"getBlockRecords",{heights:[height]})) as { records: { timestamp: number | null }[] };
           timestamp = records.records[0]?.timestamp ?? null;
         }
-        return json({height,header_hash:pk?.headerHash ?? null,timestamp,date:timestamp?new Date(timestamp*1000).toISOString():null,inscriptions:state.coins.filter(c=>c.createdHeight===height).length},200,origin);
+        return json({height,header_hash:pk?.headerHash ?? null,timestamp,date:timestamp?new Date(timestamp*1000).toISOString():null,inscriptions:state.tokens.filter(t=>t.createdHeight===height).length+state.coins.filter(c=>c.createdHeight===height&&c.lineageDepth===0).length},200,origin);
       }
       const lotsMatch = /^\/api\/wallets\/([^/]+)\/lots$/.exec(path);
       if (lotsMatch) {
