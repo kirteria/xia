@@ -19,7 +19,7 @@
 // No wallet credential ever reaches this Worker.
 
 import { drizzle } from "drizzle-orm/d1";
-import { Actions, setRegistryLauncherId, setCoinsetApi, setChiaPriceApi } from "./xia-actions";
+import { Actions, setRegistryLauncherId, setCoinsetApi, setCoinsetApiKey, setChiaPriceApi } from "./xia-actions";
 import * as schema from "./schema";
 
 export interface Env {
@@ -33,6 +33,7 @@ export interface Env {
   CHIA_PRICE_API_URL?: string;
   CHIA_PRICE_FALLBACK_API_URL?: string;
   COINSET_WEBHOOK_SECRET?: string;
+  COINSET_API_KEY?: string;
 }
 
 const MOJOS_PER_XCH = 1_000_000_000_000;
@@ -65,7 +66,7 @@ async function runAction(
   name: string,
   args: unknown,
 ): Promise<unknown> {
-  setRegistryLauncherId(env.REGISTRY_LAUNCHER_ID); setCoinsetApi(env.COINSET_API); setChiaPriceApi(env.CHIA_PRICE_API_URL, env.CHIA_PRICE_FALLBACK_API_URL);
+  setRegistryLauncherId(env.REGISTRY_LAUNCHER_ID); setCoinsetApi(env.COINSET_API); setCoinsetApiKey(env.COINSET_API_KEY); setChiaPriceApi(env.CHIA_PRICE_API_URL, env.CHIA_PRICE_FALLBACK_API_URL);
   const action = (Actions as Record<string, {
     request?: { parse: (v: unknown) => unknown };
     handler: (ctx: Ctx, args: unknown) => Promise<unknown>;
@@ -83,9 +84,19 @@ async function cacheGet(env:Env,key:string){try{const r=await env.DB.prepare("SE
 async function cacheSet(env:Env,key:string,value:unknown){try{await env.DB.prepare("INSERT INTO cache(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(key,JSON.stringify(value),Date.now()).run()}catch{}}
 let refreshing:Promise<unknown>|null=null;
 async function refreshState(env:Env){if(!refreshing)refreshing=runAction(env,"getState",{}).then(async v=>{await cacheSet(env,"state",v);return v}).finally(()=>refreshing=null);return refreshing}
-async function peak(env:Env){const base=(env.COINSET_API??"").trim().replace(/\/+$/,"");if(!base)return null;try{const r=await fetch(`${base}/get_blockchain_state`,{method:"POST",headers:{"content-type":"application/json"},body:"{}",signal:AbortSignal.timeout(10000)});if(!r.ok)return null;const j:any=await r.json();const pk=j?.blockchain_state?.peak;return pk&&typeof pk.height==="number"?{height:pk.height,headerHash:typeof pk.header_hash==="string"?pk.header_hash:null,timestamp:typeof pk.timestamp==="number"?pk.timestamp:null,prevTxHeight:typeof pk.prev_transaction_block_height==="number"?pk.prev_transaction_block_height:null}:null}catch{return null}}
-async function cachedState(env:Env,ctx?:ExecutionContext):Promise<State>{const c=await cacheGet(env,"state");let state:State;if(c){if(c.age>10000&&ctx)ctx.waitUntil(refreshState(env).catch(()=>{}));state=c.value as State}else state=await refreshState(env) as State;const pk=await peak(env);if(pk&&pk.height>state.height)return {...state,height:pk.height};return state}
-async function cachedAction(env:Env,ctx:ExecutionContext|undefined,key:string,name:string,args:unknown,ttl:number){const c=await cacheGet(env,key);const refresh=async()=>{const v=await runAction(env,name,args);await cacheSet(env,key,v);return v};if(c){if(c.age>ttl&&ctx)ctx.waitUntil(refresh().catch(()=>{}));return c.value}return refresh()}
+type Peak={height:number,headerHash:string|null,timestamp:number|null,prevTxHeight:number|null};
+// Last-good Coinset peak, memory + D1. Coinset intermittently
+// times out; a stale peak beats null/slow on every request.
+let peakMem:{v:Peak,at:number}|null=null;
+let peakRefreshing:Promise<Peak|null>|null=null;
+async function fetchPeak(env:Env):Promise<Peak|null>{const base=(env.COINSET_API??"").trim().replace(/\/+$/,"");if(!base)return null;try{const r=await fetch(`${base}/get_blockchain_state`,{method:"POST",headers:{"content-type":"application/json",...(env.COINSET_API_KEY?{authorization:`Bearer ${env.COINSET_API_KEY}`}:{})},body:"{}",signal:AbortSignal.timeout(4000)});if(!r.ok)return null;const j:any=await r.json();const pk=j?.blockchain_state?.peak;if(!pk||typeof pk.height!=="number"||pk.height<=0)return null;const v:Peak={height:pk.height,headerHash:typeof pk.header_hash==="string"?pk.header_hash:null,timestamp:typeof pk.timestamp==="number"?pk.timestamp:null,prevTxHeight:typeof pk.prev_transaction_block_height==="number"?pk.prev_transaction_block_height:null};peakMem={v,at:Date.now()};await cacheSet(env,"peak",v);return v}catch{return null}}
+function refreshPeak(env:Env){if(!peakRefreshing)peakRefreshing=fetchPeak(env).finally(()=>peakRefreshing=null);return peakRefreshing}
+async function peak(env:Env,ctx?:ExecutionContext):Promise<Peak|null>{let cached=peakMem;if(!cached){const c=await cacheGet(env,"peak");if(c&&typeof c.value?.height==="number"&&c.value.height>0){cached={v:c.value as Peak,at:Date.now()-c.age};peakMem=cached}}if(cached&&Date.now()-cached.at<10000)return cached.v;if(cached&&ctx){ctx.waitUntil(refreshPeak(env).catch(()=>null));return cached.v}return (await refreshPeak(env))??cached?.v??null}
+async function cachedState(env:Env,ctx?:ExecutionContext):Promise<State>{const c=await cacheGet(env,"state");let state:State;if(c){if(c.age>10000&&ctx)ctx.waitUntil(refreshState(env).catch(()=>{}));state=c.value as State}else state=await refreshState(env) as State;const pk=await peak(env,ctx);if(pk&&pk.height>state.height)return {...state,height:pk.height};return state}
+// Stale-while-revalidate that never caches an invalid value
+// (a null fee/price from a Coinset timeout used to stick in D1
+// and show Gas -) and never overwrites last-good with invalid.
+async function cachedAction(env:Env,ctx:ExecutionContext|undefined,key:string,name:string,args:unknown,ttl:number,isValid:(v:any)=>boolean=(v)=>v!=null){const c=await cacheGet(env,key);const good=c&&isValid(c.value)?c:null;const refresh=async()=>{const v=await runAction(env,name,args);if(isValid(v)){await cacheSet(env,key,v);return v}return good?good.value:v};if(good){if(good.age>ttl&&ctx)ctx.waitUntil(refresh().catch(()=>{}));return good.value}return refresh()}
 type State = Awaited<ReturnType<typeof Actions.getState.handler>>;
 type Token = State["tokens"][number];
 
@@ -204,7 +215,7 @@ function transactions(state: State, ticker: string | null, status: string | null
     .sort((a, b) => b.block - a.block);
 }
 
-async function health(env: Env) {
+async function health(env: Env, ctx?: ExecutionContext) {
   const registryLauncherConfigured = /^0x[0-9a-fA-F]{64}$/.test(
     (env.REGISTRY_LAUNCHER_ID ?? "").trim(),
   );
@@ -214,29 +225,20 @@ async function health(env: Env) {
     return true;
   })();
 
+  // Cached last-good peak counts: one Coinset timeout must
+  // not flip health degraded or stall it for 10s.
   const coinsetCheck = (async (): Promise<number | null> => {
-    const base = (env.COINSET_API ?? "").trim().replace(/\/+$/, "");
-    if (!base) return null;
-    const res = await fetch(`${base}/get_blockchain_state`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: "{}",
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!res.ok) return null;
-    const data = (await res.json().catch(() => null)) as {
-      blockchain_state?: { peak?: { height?: unknown } };
-    } | null;
-    const height = data?.blockchain_state?.peak?.height;
-    return typeof height === "number" && height > 0 ? height : null;
+    const pk = await peak(env, ctx);
+    return pk && pk.height > 0 ? pk.height : null;
   })();
 
   const indexerCheck = (async () => {
-    return await cachedState(env);
+    return await cachedState(env, ctx);
   })();
 
   const priceCheck = (async () => {
-    return (await runAction(env, "getChiaPrice", {})) as {
+    return (await cachedAction(env, ctx, "price", "getChiaPrice", {}, 60000,
+      (v) => typeof v?.usd === "number" && v.usd > 0)) as {
       usd: number | null;
       change24h: number | null;
       updatedAt: string | null;
@@ -258,7 +260,12 @@ async function health(env: Env) {
   const registryLineageReachable = Boolean(
     state?.indexer.ok && state.registry,
   );
-  const indexerOk = registryLineageReachable;
+  // Empty registry is intentional (new registry after OAuth):
+  // indexer is ok serving the clean empty state.
+  const indexerOk = Boolean(
+    state?.indexer.ok &&
+      (!registryLauncherConfigured || registryLineageReachable),
+  );
   const priceData = price.status === "fulfilled" ? price.value : null;
   const priceOk = Boolean(
     priceData && typeof priceData.usd === "number" && priceData.usd > 0,
@@ -271,7 +278,6 @@ async function health(env: Env) {
         ? state.height
         : null);
   const ok =
-    registryLauncherConfigured &&
     d1Ok &&
     coinsetOk &&
     indexerOk &&
@@ -309,7 +315,7 @@ export default {
       return new Response(null, { status: 204, headers: cors(origin) });
     try {
       if (path === "/api/health" && request.method === "GET") {
-        const result = await health(env);
+        const result = await health(env, ctx);
         return json(result, result.status === "ok" ? 200 : 503, origin);
       }
       if (path === "/api/webhooks/coinset" && request.method === "POST") {
@@ -331,8 +337,8 @@ export default {
       }
       // Frontend endpoints (D1 cache, stale-while-revalidate)
       if (path === "/api/state") return json(await cachedState(env,ctx),200,origin);
-      if (path === "/api/price") return json(await cachedAction(env,ctx,"price","getChiaPrice",{},60000),200,origin);
-      if (path === "/api/fee") return json(await cachedAction(env,ctx,"fee","getFeeEstimate",{},15000),200,origin);
+      if (path === "/api/price") return json(await cachedAction(env,ctx,"price","getChiaPrice",{},60000,(v:any)=>typeof v?.usd==="number"&&v.usd>0),200,origin);
+      if (path === "/api/fee") return json(await cachedAction(env,ctx,"fee","getFeeEstimate",{},15000,(v:any)=>typeof v?.feeMojos==="number"&&v.feeMojos>0),200,origin);
       if (path === "/api/block-records" && request.method === "POST") {
         const args:any=await request.json(); const key="blocks:"+(args.heights||[]).join(",");
         return json(await runAction(env,"getBlockRecords",args),200,origin);
@@ -412,7 +418,7 @@ export default {
           origin,
         );
       if (path === "/api/blocks/latest") {
-        const pk = await peak(env);
+        const pk = await peak(env, ctx);
         const height = pk?.height ?? state.height;
         let timestamp = pk?.timestamp ?? null;
         if (timestamp === null && height > 0) {
@@ -479,6 +485,6 @@ export default {
     }
   },
   async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
-    ctx.waitUntil((async()=>{await refreshState(env);await cachedAction(env,undefined,"price","getChiaPrice",{},0);})().catch(()=>{}));
+    ctx.waitUntil((async()=>{await env.DB.prepare("DELETE FROM webhook_events WHERE received_at<?").bind(Date.now()-7*86400000).run().catch(()=>{});await refreshPeak(env);await refreshState(env);await cachedAction(env,undefined,"price","getChiaPrice",{},0,(v:any)=>typeof v?.usd==="number"&&v.usd>0);await cachedAction(env,undefined,"fee","getFeeEstimate",{},0,(v:any)=>typeof v?.feeMojos==="number"&&v.feeMojos>0);})().catch(()=>{}));
   },
 };

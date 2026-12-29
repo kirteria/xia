@@ -350,6 +350,15 @@ const labelOfPh = (ph: string | null): string => shortAddress(addressOfPh(ph));
 let REGISTRY_LAUNCHER_ID = "";
 let COINSET_API = "";
 export function setCoinsetApi(v:string){COINSET_API=(v||"").replace(/\/$/,"");}
+// Optional Worker variable COINSET_API_KEY: sent as Bearer on
+// Coinset calls when Master sets it in Cloudflare. Public API
+// works without it; key lifts limits/authenticates.
+let COINSET_API_KEY = "";
+export function setCoinsetApiKey(v: string | undefined) { COINSET_API_KEY = (v || "").trim(); }
+export function coinsetHeaders(): Record<string, string> {
+  return { "Content-Type": "application/json",
+    ...(COINSET_API_KEY ? { Authorization: `Bearer ${COINSET_API_KEY}` } : {}) };
+}
 let CHIA_PRICE_API_URL = "";
 let CHIA_PRICE_FALLBACK_API_URL = "";
 export function setChiaPriceApi(primary: string | undefined, fallback: string | undefined) {
@@ -483,7 +492,7 @@ let registryCache: RegistryState | null = null;
 async function coinsetPost<T>(path: string, body: unknown): Promise<T> {
   const res = await fetch(`${COINSET_API}${path}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: coinsetHeaders(),
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(10_000),
   });
@@ -565,6 +574,8 @@ type ChainTrade = {
 };
 
 async function syncIndexer(db: Db): Promise<IndexerStatus> {
+  if (!REGISTRY_LAUNCHER_ID && indexerCache && Date.now() - indexerCache.at < 15_000)
+    return indexerCache.status;
   if (!REGISTRY_LAUNCHER_ID) {
     // No registry configured: display nothing. Clear any rows
     // indexed from a previous registry so old tokens, lots,
@@ -1153,7 +1164,7 @@ export const Actions = {
               `${COINSET_API}/get_block_record_by_height`,
               {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: coinsetHeaders(),
                 body: JSON.stringify({ height }),
                 signal: AbortSignal.timeout(10_000),
               },
@@ -1195,7 +1206,7 @@ export const Actions = {
                     `${COINSET_API}/get_block_record_by_height`,
                     {
                       method: "POST",
-                      headers: { "Content-Type": "application/json" },
+                      headers: coinsetHeaders(),
                       body: JSON.stringify({ height: prevHeight }),
                       signal: AbortSignal.timeout(10_000),
                     },
@@ -1321,9 +1332,9 @@ export const Actions = {
       try {
         const res = await fetch(`${COINSET_API}/get_fee_estimate`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: coinsetHeaders(),
           body: JSON.stringify({ cost: 20_000_000, target_times: [60] }),
-          signal: AbortSignal.timeout(10_000),
+          signal: AbortSignal.timeout(4_000),
         });
         if (!res.ok) throw new Error(`Coinset ${res.status}`);
         const json = (await res.json()) as { estimates?: unknown };
@@ -1334,8 +1345,11 @@ export const Actions = {
         feeEstimateCache = { feeMojos, fetchedAt: Date.now() };
         return { feeMojos };
       } catch {
-        if (feeEstimateCache) return { feeMojos: feeEstimateCache.feeMojos };
-        return { feeMojos: null };
+        // Last-good, else the 0.0001 XCH floor every tx already
+        // pays. Never null: null cached in D1 showed Gas -.
+        if (feeEstimateCache?.feeMojos != null)
+          return { feeMojos: feeEstimateCache.feeMojos };
+        return { feeMojos: 100_000_000 };
       }
     },
   }),
