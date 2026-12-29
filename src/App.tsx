@@ -1638,7 +1638,9 @@ export function App() {
   // framed lime (.xia-explorer-focused), scrolled to center, and
   // takes DOM focus. Cleared when a nav tab is tapped, so coming
   // back to Explorer later does not refocus the old token.
-  const [explorerFocusTicker, setExplorerFocusTicker] = useState<string | null>(null);
+  const [explorerFocusTicker, setExplorerFocusTicker] = useState<string | null>(
+    INITIAL_ROUTE.explorerKind === "tokens" ? INITIAL_ROUTE.ticker : null,
+  );
   const explorerTokenRefs = useRef(new Map<string, HTMLDivElement>());
   useEffect(() => {
     if (view !== "explorer" || !explorerFocusTicker) return;
@@ -1809,7 +1811,7 @@ export function App() {
   const initialSel=(kind:string):RowSel|null=>INITIAL_ROUTE.tokenSlug||INITIAL_ROUTE.block?{key:`${kind}:${INITIAL_ROUTE.tokenSlug??INITIAL_ROUTE.block}:${INITIAL_ROUTE.queryType??""}:${INITIAL_ROUTE.queryStatus??""}:${INITIAL_ROUTE.queryDate??""}`,slug:INITIAL_ROUTE.tokenSlug,type:INITIAL_ROUTE.queryType,status:INITIAL_ROUTE.queryStatus,date:INITIAL_ROUTE.queryDate,block:INITIAL_ROUTE.block}:null;
   const [tradeHistorySel,setTradeHistorySel]=useState<RowSel|null>(INITIAL_ROUTE.tradeHistory?initialSel("history"):null);
   const [explorerSel,setExplorerSel]=useState<(RowSel&{kind:string})|null>(INITIAL_ROUTE.explorerKind?{...(initialSel(INITIAL_ROUTE.explorerKind)??{key:INITIAL_ROUTE.explorerKind,slug:null,type:null,status:null,date:null}),kind:INITIAL_ROUTE.explorerKind}:null);
-  const [activitySel,setActivitySel]=useState<RowSel|null>(INITIAL_ROUTE.activitySlug?{key:`activity:${INITIAL_ROUTE.activitySlug}:${INITIAL_ROUTE.queryType??""}`,slug:INITIAL_ROUTE.activitySlug,type:INITIAL_ROUTE.queryType,status:INITIAL_ROUTE.queryStatus,date:INITIAL_ROUTE.queryDate}:null);
+  const [activitySel,setActivitySel]=useState<RowSel|null>(INITIAL_ROUTE.activitySlug||INITIAL_ROUTE.queryType?{key:`activity:${INITIAL_ROUTE.activitySlug}:${INITIAL_ROUTE.queryType??""}`,slug:INITIAL_ROUTE.activitySlug,type:INITIAL_ROUTE.queryType,status:INITIAL_ROUTE.queryStatus,date:INITIAL_ROUTE.queryDate}:null);
   const [walletSel,setWalletSel]=useState<{slug:string;action:string|null}|null>(INITIAL_ROUTE.walletSlug?{slug:INITIAL_ROUTE.walletSlug,action:INITIAL_ROUTE.walletAction}:null);
   useEffect(()=>{if(view!=="wallet"||!walletSel?.action||walletAction?.open)return;const coin=(state.data?.coins??[]).find(c=>`${c.ticker}-${c.coinId.replace(/^0x/i,"")}`===walletSel.slug);if(coin&&(walletSel.action==="transfer"||walletSel.action==="burn"))setWalletAction({coinId:coin.id,open:true,kind:walletSel.action});},[view,walletSel,state.data]);
 
@@ -1818,7 +1820,7 @@ export function App() {
   useEffect(() => {
     if (!explorerTokenPopupTicker) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === "Escape") {setExplorerTokenPopupTicker(null);setExplorerSel(null);}
+      if (e.key === "Escape") {setExplorerTokenPopupTicker(null);setExplorerSel(null);setExplorerFocusTicker(null);}
     };
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -2383,7 +2385,8 @@ export function App() {
       case "mint": { const slug=slugForTicker(mintFocusTicker); return slug?`/mint/token/${slug}`:"/mint"; }
       case "explorer": {
         if (!explorerSel) return "/explorer";
-        if (explorerSel.kind==="block") return `/explorer/block/${explorerSel.block}`;
+        if (explorerSel.kind==="block") return explorerSel.block?`/explorer/block/${explorerSel.block}`:"/explorer";
+        if (!explorerSel.slug) return "/explorer";
         if (explorerSel.kind==="inspect") return `/explorer/inspect/${explorerSel.slug}${q({block:explorerSel.block?String(explorerSel.block):null,status:explorerSel.status})}`;
         return `/explorer/${explorerSel.kind}/${explorerSel.slug}${q({type:explorerSel.type,status:explorerSel.status,date:explorerSel.date})}`;
       }
@@ -2392,7 +2395,7 @@ export function App() {
         const address=routeAddress??vaultCtx?.address;
         if (!address) return "/activity";
         const base=`/activity/user/${activityFilter}-${address}`;
-        return activitySel?.slug?`${base}?type=${encodeURIComponent(activitySel.type??"")}&${activitySel.slug}&status=${encodeURIComponent(activitySel.status??"")}&date=${encodeURIComponent(activitySel.date??"")}`:base;
+        return activitySel?`${base}?type=${encodeURIComponent(activitySel.type??"")}${activitySel.slug?`&${activitySel.slug}`:""}&status=${encodeURIComponent(activitySel.status??"")}&date=${encodeURIComponent(activitySel.date??"")}`:base;
       }
       default: return `/${view}`;
     }
@@ -2413,10 +2416,12 @@ export function App() {
       setSelectedTicker(route.ticker??"");setTradeMenuOpen(route.tradeSelect);
       setExplorerTokenPopupTicker(route.explorerPopup?route.ticker:null);
       setMintFocusTicker(route.mintToken?route.ticker:null);
+      setExplorerFocusTicker(route.explorerKind==="tokens"?route.ticker:null);
+      setExplorerFocusTxId(null);setTradeFocusTxId(null);setActivityFocusTxId(null);
       setActivityFilter(route.activityFilter);
       setTradeHistorySel(route.tradeHistory?{key:`history:${route.tokenSlug}:${route.queryType}`,slug:route.tokenSlug,type:route.queryType,status:route.queryStatus,date:route.queryDate}:null);
       setExplorerSel(route.explorerKind?{key:`${route.explorerKind}:${route.tokenSlug??route.block}:${route.queryType}`,kind:route.explorerKind,slug:route.tokenSlug,type:route.queryType,status:route.queryStatus,date:route.queryDate,block:route.block}:null);
-      setActivitySel(route.activitySlug?{key:`activity:${route.activitySlug}:${route.queryType}`,slug:route.activitySlug,type:route.queryType,status:route.queryStatus,date:route.queryDate}:null);
+      setActivitySel(route.activitySlug||route.queryType?{key:`activity:${route.activitySlug}:${route.queryType}`,slug:route.activitySlug,type:route.queryType,status:route.queryStatus,date:route.queryDate}:null);
       setWalletSel(route.walletSlug?{slug:route.walletSlug,action:route.walletAction}:null);
     };
     window.addEventListener("popstate",onPop);return()=>window.removeEventListener("popstate",onPop);
@@ -2614,6 +2619,17 @@ export function App() {
     setTradeSellError("");
     setExplorerTokenPopupTicker(null);
     setView("trade");
+  };
+  // Auto-focus is selection: every jump to Explorer Latest
+  // Tokens also selects that token, so the lime row and the
+  // /explorer/tokens/{ticker}-{coinId} URL always agree.
+  const openExplorerToken = (token: Token) => {
+    setExplorerSearch("");
+    setExplorerTokenPopupTicker(null);
+    setExplorerFocusTxId(null);
+    setExplorerFocusTicker(token.ticker);
+    setExplorerSel({key:`tokens-${token.id}`,kind:"tokens",slug:tokenSlug(token),type:null,status:null,date:null,block:token.createdHeight});
+    setView("explorer");
   };
   const openCoinInspector = (coin: Coin) => {
     setSelectedCoinId(coin.id);
@@ -3091,11 +3107,8 @@ export function App() {
               coin={inspectorCoin}
               tokenName={data.tokens.find((t) => t.ticker === inspectorCoin?.ticker)?.name}
               onExplorer={(ticker) => {
-                // Clear any Explorer search so this token's
-                // Latest Tokens row is there to focus.
-                setExplorerSearch("");
-                setExplorerFocusTicker(ticker);
-                setView("explorer");
+                const token = data.tokens.find((t) => t.ticker === ticker);
+                if (token) openExplorerToken(token);
               }}
             />
           </Panel>
@@ -3393,13 +3406,7 @@ export function App() {
                 <button
                   type="button"
                   aria-label={`View ${token.ticker} in Explorer Latest Tokens`}
-                  onClick={() => {
-                    // Clear any Explorer search so this token's
-                    // Latest Tokens row is there to focus.
-                    setExplorerSearch("");
-                    setExplorerFocusTicker(token.ticker);
-                    setView("explorer");
-                  }}
+                  onClick={() => openExplorerToken(token)}
                   className="-my-2 min-h-0 shrink-0 px-1 py-2 font-mono text-[11px] text-[#93a5bd] outline-none [-webkit-tap-highlight-color:transparent] hover:text-[#e8eef5]"
                 >
                   Explorer
@@ -3941,9 +3948,7 @@ export function App() {
                 aria-label={`Open Explorer focused on ${token.ticker}`}
                 onClick={() => {
                   setSelectedTicker(token.ticker);
-                  setExplorerSearch("");
-                  setExplorerFocusTicker(token.ticker);
-                  setView("explorer");
+                  openExplorerToken(token);
                 }}
               >
                 Explorer
@@ -4705,7 +4710,7 @@ export function App() {
       : data.tokens;
 
     const pickTradeToken = (next: Token) => {
-      if (selectedTicker===next.ticker) { setSelectedTicker(""); setSelectedCoinId(null); setTradeHistorySel(null); }
+      if (selectedTicker===next.ticker) { setSelectedTicker(""); setSelectedCoinId(null); setTradeHistorySel(null); setTradeFocusTxId(null); }
       else pickToken(next);
       setTradeMenuOpen(false);
       setTradeLotMenuOpen(false);
@@ -6629,7 +6634,7 @@ export function App() {
                       data-pending-tx={
                         row.key.startsWith("pending-") ? row.key : undefined
                       }
-                      onClick={(e)=>{if((e.target as HTMLElement).closest("a,button"))return;setTradeHistorySel(tradeHistorySel?.key===row.key?null:{key:row.key,slug:tokenSlug(token),type:row.action.toLowerCase().replace(" ","-"),status:row.status.toLowerCase(),date:row.at?new Date(row.at).toISOString().slice(0,10):null});}}
+                      onClick={(e)=>{if((e.target as HTMLElement).closest("a,button"))return;if(tradeHistorySel?.key===row.key){setTradeHistorySel(null);setTradeFocusTxId(null);}else{setTradeFocusTxId(null);setTradeHistorySel({key:row.key,slug:tokenSlug(token),type:row.action.toLowerCase().replace(" ","-"),status:row.status.toLowerCase(),date:row.at?new Date(row.at).toISOString().slice(0,10):null});}}}
                       className={`xia-history-grid h-[2.0625rem] cursor-pointer border-b border-[#1d2c44] px-2 py-1.5 outline-none last:border-b-0${tradeFocusTxId === row.key || tradeHistorySel?.key===row.key ? " xia-explorer-focused" : ""}`}
                     >
                       <span className="whitespace-nowrap text-center font-mono text-sm font-bold text-[#d9e96f]">
@@ -7231,7 +7236,7 @@ export function App() {
               {blocks.map((block) => (
                     <div
                       key={block.height}
-                      onClick={(e)=>{if((e.target as HTMLElement).closest("a,button"))return;setExplorerSel(explorerSel?.kind==="block"&&explorerSel.block===block.height?null:{key:`block-${block.height}`,kind:"block",slug:null,type:null,status:null,date:null,block:block.height});}}
+                      onClick={(e)=>{if((e.target as HTMLElement).closest("a,button"))return;setExplorerFocusTicker(null);setExplorerFocusTxId(null);setExplorerSel(explorerSel?.kind==="block"&&explorerSel.block===block.height?null:{key:`block-${block.height}`,kind:"block",slug:null,type:null,status:null,date:null,block:block.height});}}
                       className={`xia-explorer-block-grid min-h-[2.75rem] cursor-pointer border-b border-[#1d2c44] px-2 py-1.5 last:border-b-0${block.height === newBlockHeight ? " xia-block-row-in" : ""}${explorerSel?.kind==="block"&&explorerSel.block===block.height?" xia-explorer-focused":""}`}
                     >
                       <span className={`${cellCls} font-bold`}>
@@ -7288,7 +7293,7 @@ export function App() {
                       }}
                       tabIndex={row.pendingId ? -1 : undefined}
                       data-pending-tx={row.pendingId}
-                      onClick={(e)=>{if((e.target as HTMLElement).closest("a,button"))return;setExplorerSel(explorerSel?.key===row.key?null:{key:row.key,kind:"transactions",slug:tokenSlug(tokenByTicker.get(row.ticker)),type:row.type.toLowerCase().replace(" ","-"),status:row.status.toLowerCase(),date:Number.isFinite(row.at)?new Date(row.at).toISOString().slice(0,10):null,block:row.block});}}
+                      onClick={(e)=>{if((e.target as HTMLElement).closest("a,button"))return;if(explorerSel?.key===row.key){setExplorerSel(null);setExplorerFocusTxId(null);}else{setExplorerFocusTicker(null);setExplorerFocusTxId(null);setExplorerSel({key:row.key,kind:"transactions",slug:tokenSlug(tokenByTicker.get(row.ticker)),type:row.type.toLowerCase().replace(" ","-"),status:row.status.toLowerCase(),date:Number.isFinite(row.at)?new Date(row.at).toISOString().slice(0,10):null,block:row.block});}}}
                       className={`xia-explorer-tx-grid min-h-[2.75rem] cursor-pointer border-b border-[#1d2c44] px-2 py-1.5 outline-none last:border-b-0${(row.pendingId && explorerFocusTxId === row.pendingId) || explorerSel?.key===row.key ? " xia-explorer-focused" : ""}`}
                     >
                       <span className={`${cellCls} font-bold text-[#d9e96f]`}>
@@ -7373,7 +7378,7 @@ export function App() {
                         else explorerTokenRefs.current.delete(token.ticker);
                       }}
                       tabIndex={-1}
-                      onClick={(e)=>{if((e.target as HTMLElement).closest("a,button"))return;setExplorerSel(explorerSel?.kind==="tokens"&&explorerSel.slug===tokenSlug(token)?null:{key:`tokens-${token.id}`,kind:"tokens",slug:tokenSlug(token),type:null,status:null,date:null,block:token.createdHeight});}}
+                      onClick={(e)=>{if((e.target as HTMLElement).closest("a,button"))return;if(explorerSel?.kind==="tokens"&&explorerSel.slug===tokenSlug(token)){setExplorerSel(null);setExplorerFocusTicker(null);}else{setExplorerSel({key:`tokens-${token.id}`,kind:"tokens",slug:tokenSlug(token),type:null,status:null,date:null,block:token.createdHeight});setExplorerFocusTicker(null);setExplorerFocusTxId(null);}}}
                       className={`xia-explorer-token-grid min-h-[2.75rem] w-full cursor-pointer border-b border-[#1d2c44] px-2 py-1.5 text-center outline-none last:border-b-0${explorerFocusTicker === token.ticker || (explorerSel?.kind==="tokens"&&explorerSel.slug===tokenSlug(token)) ? " xia-explorer-focused" : ""}`}
                     >
                       <span className={cellCls}>
@@ -7381,7 +7386,7 @@ export function App() {
                           type="button"
                           aria-haspopup="dialog"
                           aria-label={`Open ${token.ticker} inscription inspector`}
-                          onClick={() => {setExplorerSel({key:`inspect-${token.id}`,kind:"inspect",slug:tokenSlug(token),type:null,status:"success",date:null,block:token.createdHeight});setExplorerTokenPopupTicker(token.ticker);}}
+                          onClick={() => {setExplorerSel({key:`inspect-${token.id}`,kind:"inspect",slug:tokenSlug(token),type:null,status:"success",date:null,block:token.createdHeight});setExplorerFocusTicker(null);setExplorerTokenPopupTicker(token.ticker);}}
                           className={`${textBtnCls} font-bold`}
                         >
                           {token.ticker}
@@ -7468,7 +7473,7 @@ export function App() {
         {popupToken && (
           <div
             className="xia-trade-popup-overlay fixed inset-0 z-40 flex items-center justify-center bg-black/70 p-4"
-            onClick={() => {setExplorerTokenPopupTicker(null);setExplorerSel(null);}}
+            onClick={() => {setExplorerTokenPopupTicker(null);setExplorerSel(null);setExplorerFocusTicker(null);}}
           >
             <div
               role="dialog"
@@ -7484,7 +7489,7 @@ export function App() {
                 <button
                   type="button"
                   aria-label={`Close ${popupToken.ticker} inspector`}
-                  onClick={() => {setExplorerTokenPopupTicker(null);setExplorerSel(null);}}
+                  onClick={() => {setExplorerTokenPopupTicker(null);setExplorerSel(null);setExplorerFocusTicker(null);}}
                   className="flex h-8 w-8 items-center justify-center border border-[#3a4f6e] font-mono text-sm font-bold text-[#e8eef5]"
                 >
                   ✕
@@ -7793,7 +7798,7 @@ export function App() {
                   }`}
                   aria-label={`Filter activity: ${label}`}
                   aria-pressed={activityFilter === id}
-                  onClick={() => {setActivityFilter(id);setActivitySel(null);}}
+                  onClick={() => {setActivityFilter(id);setActivitySel(null);setActivityFocusTxId(null);}}
                 >
                   {label}
                 </button>
@@ -7840,7 +7845,7 @@ export function App() {
                     tabIndex={row.pendingId ? -1 : undefined}
                     data-pending-tx={row.pendingId}
                     title={row.detail ? `${row.summary} · ${row.detail}` : row.summary}
-                    onClick={(e)=>{if((e.target as HTMLElement).closest("a,button"))return;setActivitySel(activitySel?.key===row.key?null:{key:row.key,slug:tokenSlug(data.tokens.find(t=>t.ticker===row.ticker)),type:row.action.toLowerCase().replace(" ","-"),status:row.status.toLowerCase(),date:Number.isFinite(row.at)?new Date(row.at).toISOString().slice(0,10):null});}}
+                    onClick={(e)=>{if((e.target as HTMLElement).closest("a,button"))return;if(activitySel?.key===row.key){setActivitySel(null);setActivityFocusTxId(null);}else{setActivityFocusTxId(null);setActivitySel({key:row.key,slug:tokenSlug(data.tokens.find(t=>t.ticker===row.ticker)),type:row.action.toLowerCase().replace(" ","-"),status:row.status.toLowerCase(),date:Number.isFinite(row.at)?new Date(row.at).toISOString().slice(0,10):null});}}}
                     className={`xia-explorer-tx-grid min-h-[2.75rem] cursor-pointer border-b border-[#1d2c44] px-2 py-1.5 outline-none last:border-b-0${(row.pendingId && activityFocusTxId === row.pendingId)||activitySel?.key===row.key ? " xia-explorer-focused" : ""}`}
                   >
                     <span className={`${cellCls} font-bold text-[#d9e96f]`}>
