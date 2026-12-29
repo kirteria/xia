@@ -17,11 +17,12 @@
 // No wallet credential ever reaches this Worker.
 
 import { drizzle } from "drizzle-orm/d1";
-import { Actions } from "./xia-actions";
+import { Actions, setRegistryLauncherId } from "./xia-actions";
 import * as schema from "./schema";
 
 export interface Env {
   DB: D1Database;
+  REGISTRY_LAUNCHER_ID: string;
 }
 
 const MOJOS_PER_XCH = 1_000_000_000_000;
@@ -54,6 +55,7 @@ async function runAction(
   name: string,
   args: unknown,
 ): Promise<unknown> {
+  setRegistryLauncherId(env.REGISTRY_LAUNCHER_ID);
   const action = (Actions as Record<string, {
     request?: { parse: (v: unknown) => unknown };
     handler: (ctx: Ctx, args: unknown) => Promise<unknown>;
@@ -111,7 +113,6 @@ const publicOffer = (o: State["offers"][number]) => ({
   block: o.filledHeight ?? o.cancelledHeight ?? o.createdHeight,
   date: o.historyAt,
   coin_id: o.coinId,
-  offer: o.offerString,
 });
 
 // Confirmed chain rows only, so status is Success; the status

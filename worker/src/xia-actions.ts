@@ -352,8 +352,18 @@ const labelOfPh = (ph: string | null): string => shortAddress(addressOfPh(ph));
 // ---------------------------------------------------------------------------
 // Registry v4 indexer: canonical launcher lineage from Coinset.
 // ---------------------------------------------------------------------------
-const REGISTRY_LAUNCHER_ID =
-  "0x103f110bdaf44cb224260bfc3321b5b66527e1b78777ed2b782da5dd96afad49";
+// Set from Worker variable REGISTRY_LAUNCHER_ID (wrangler [vars]).
+let REGISTRY_LAUNCHER_ID = "";
+export function setRegistryLauncherId(id: string | undefined) {
+  const v = (id ?? "").trim().toLowerCase();
+  if (!/^0x[0-9a-f]{64}$/.test(v))
+    throw new Error("REGISTRY_LAUNCHER_ID Worker variable missing or invalid.");
+  if (REGISTRY_LAUNCHER_ID && REGISTRY_LAUNCHER_ID !== v) {
+    indexerCache = null;
+    registryCache = null;
+  }
+  REGISTRY_LAUNCHER_ID = v;
+}
 const REG_MOD_HASH =
   "0xac68873f35a02935d82783706e7d42d948c225ac10813bd25edc25a8ac949737";
 const INSC_MOD_HASH =

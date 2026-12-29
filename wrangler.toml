@@ -7,5 +7,8 @@ compatibility_date = "2024-12-18"
 [[d1_databases]]
 binding = "DB"
 database_name = "xia-data"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "eb4f1307-c548-4d44-b9c9-cdd3c12a8540"
 migrations_dir = "worker/migrations"
+
+[vars]
+REGISTRY_LAUNCHER_ID = "0x103f110bdaf44cb224260bfc3321b5b66527e1b78777ed2b782da5dd96afad49"
