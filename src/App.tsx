@@ -1074,7 +1074,7 @@ function StatusScreen({
 }
 
 const statusMessageCls = "font-mono text-sm text-[#d9e96f]";
-const statusBtnCls = `${limeBtn} absolute left-1/2 top-1/2 flex h-9 w-32 -translate-x-1/2 -translate-y-1/2 items-center justify-center px-0 py-0`;
+const statusBtnCls = `${limeBtn} absolute left-1/2 top-1/2 flex h-9 w-32 -translate-x-1/2 translate-y-[calc(-50%+1.5rem)] items-center justify-center px-0 py-0`;
 
 function SplashScreen({ progress }: { progress: number }) {
   // The label follows the bar forward only — it never cycles back
