@@ -1058,12 +1058,12 @@ function StatusScreen({
         <div className="xia-splash-in flex flex-col items-center">
           {/* Full one line centered as a whole:
               {X} XIA | STATUS */}
-          <h1 className="flex items-center justify-center">
+          <h1 className="flex origin-center scale-[min(1,calc((100vw-1.5rem)/372px))] items-center justify-center">
             <Brand large />
             {status ? (
-              <span className="ml-1.5 flex items-center gap-1.5 whitespace-nowrap sm:ml-3 sm:gap-3">
-                <span aria-hidden="true" className="font-mono text-base font-bold leading-none text-[#34445e] sm:text-2xl">|</span>
-                <span className="font-mono text-[9px] font-bold leading-none text-[#d9e96f] min-[420px]:text-xs sm:text-lg">{status}</span>
+              <span className="ml-3 flex items-center gap-3 whitespace-nowrap">
+                <span aria-hidden="true" className="font-mono text-[21.6px] font-bold leading-none text-[#34445e]">|</span>
+                <span className="font-mono text-[21.6px] font-bold leading-none text-[#d9e96f]">{status}</span>
               </span>
             ) : null}
           </h1>
@@ -1449,24 +1449,33 @@ export function App() {
   // max per wallet (0 = unlimited).
   const mintQtyCheck = (token: Token) => {
     const text = mintQtyText(token.ticker).trim();
-    const quantity = /^\d+$/.test(text) ? Number(text) : NaN;
+    const entered = /^\d+$/.test(text) ? Number(text) : NaN;
     const lotsLeft = Math.max(0, token.maxLots - token.mintedLots);
+    const record = state.data?.registry?.state.find(
+      (r) => r.ticker === token.ticker,
+    );
+    const already = Number(
+      record?.counts.find((c) => c[0] === vaultCtx?.delegatePh)?.[1] ?? 0,
+    );
+    const remainingMax =
+      token.maxPerWallet > 0
+        ? Math.max(0, token.maxPerWallet - already)
+        : 100;
+    const maxQuantity = Math.min(100, lotsLeft, remainingMax);
     let error = "";
-    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100) {
+    let displayError = "";
+    if (!Number.isInteger(entered) || entered < 1) {
       error = "Quantity 1–100 whole lots.";
-    } else if (quantity > lotsLeft) {
-      error = `Only ${fmtInt(lotsLeft)} lots left.`;
-    } else if (token.maxPerWallet > 0) {
-      const record = state.data?.registry?.state.find(
-        (r) => r.ticker === token.ticker,
-      );
-      const already = Number(
-        record?.counts.find((c) => c[0] === vaultCtx?.delegatePh)?.[1] ?? 0,
-      );
-      if (already + quantity > token.maxPerWallet)
-        error = `Max per wallet ${fmtInt(token.maxPerWallet)} lots, already minted ${fmtInt(already)}.`;
+      displayError = error;
+    } else if (maxQuantity < 1) {
+      // Cap reached: disable minting without a subtext line.
+      error = "Quantity unavailable.";
     }
-    return { quantity: Number.isInteger(quantity) ? quantity : 0, lotsLeft, error };
+    const quantity =
+      Number.isInteger(entered) && entered >= 1
+        ? Math.min(entered, maxQuantity)
+        : 0;
+    return { quantity, lotsLeft, maxQuantity, error, displayError };
   };
   // Mint JSON preview fields: quantity from that ticker's Mint
   // card input, mint price from the deploy form, total = qty x
@@ -2247,7 +2256,7 @@ export function App() {
   if (notFound) {
     return (
       <StatusScreen
-        status="404 - NOT FOUND"
+        status="NOT FOUND"
         message={null}
         action={
           <a href="/market" className={statusBtnCls}>
@@ -3190,7 +3199,7 @@ export function App() {
         {data.tokens.map((token) => {
           const soldOut = token.mintedLots >= token.maxLots;
           const mintedPct = pct(token.mintedLots, token.maxLots);
-          const { quantity, lotsLeft, error: qtyError } = mintQtyCheck(token);
+          const { quantity, lotsLeft, maxQuantity, error: qtyError, displayError: qtyDisplayError } = mintQtyCheck(token);
           const totalPriceMojos = token.mintPriceMojos * quantity;
           const qtyInputId = `mint-qty-${token.ticker}`;
           return (
@@ -3265,28 +3274,36 @@ export function App() {
                     inputMode="numeric"
                     placeholder="1"
                     value={mintQtyText(token.ticker)}
-                    onChange={(e) =>
-                      setMintQty((prev) => ({ ...prev, [token.ticker]: e.target.value }))
-                    }
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      const entered = /^\d+$/.test(value.trim())
+                        ? Number(value.trim())
+                        : NaN;
+                      const next =
+                        Number.isInteger(entered) && maxQuantity >= 1
+                          ? String(Math.min(entered, maxQuantity))
+                          : value;
+                      setMintQty((prev) => ({ ...prev, [token.ticker]: next }));
+                    }}
                   />
                   <button
                     type="button"
                     aria-label={`Increase ${token.ticker} mint quantity`}
                     className={`${ghostBtn} shrink-0 px-3`}
-                    disabled={soldOut || mintFlow?.ticker === token.ticker || quantity >= 100}
+                    disabled={soldOut || mintFlow?.ticker === token.ticker || maxQuantity < 1 || quantity >= maxQuantity}
                     onClick={() =>
                       setMintQty((prev) => ({
                         ...prev,
-                        [token.ticker]: String(Math.min(100, quantity + 1)),
+                        [token.ticker]: String(Math.min(maxQuantity, quantity + 1)),
                       }))
                     }
                   >
                     +
                   </button>
                 </div>
-                {qtyError && !soldOut && (
+                {qtyDisplayError && !soldOut && (
                   <p className="mt-1 font-mono text-[11px] font-bold text-[#d9e96f]" aria-live="polite">
-                    {qtyError}
+                    {qtyDisplayError}
                   </p>
                 )}
                 <dl className="mt-2 font-mono text-xs">
