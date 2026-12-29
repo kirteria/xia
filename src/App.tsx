@@ -1038,6 +1038,44 @@ function Brand({ large = false }: { large?: boolean }) {
   );
 }
 
+// One shared shell for Loading, Failed, and 404: the large
+// {X} XIA brand, the message slot, and the action slot always
+// keep the exact same size and position. The button is centered
+// over the loading-bar slot without changing the block height,
+// so the logo/title never move between these screens.
+function StatusScreen({
+  message,
+  action,
+}: {
+  message: ReactNode;
+  action: ReactNode;
+}) {
+  return (
+    <div className="flex min-h-dvh flex-col bg-[#000000] text-[#e8eef5]">
+      <main className="flex flex-1 flex-col items-center justify-center px-6 pb-safe pt-safe text-center">
+        <div className="xia-splash-in flex flex-col items-center">
+          <h1>
+            <Brand large />
+          </h1>
+          <div
+            className="mt-10 flex h-5 items-center justify-center"
+            role="status"
+            aria-live="polite"
+          >
+            {message}
+          </div>
+          <div className="relative mt-4 h-1.5 w-[min(20rem,80vw)]">
+            {action}
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+}
+
+const statusMessageCls = "font-mono text-sm text-[#d9e96f]";
+const statusBtnCls = `${limeBtn} absolute left-1/2 top-1/2 flex h-9 w-32 -translate-x-1/2 -translate-y-1/2 items-center justify-center px-0 py-0`;
+
 function SplashScreen({ progress }: { progress: number }) {
   // The label follows the bar forward only — it never cycles back
   // to the first step, and the bar never resets to a short line.
@@ -1047,38 +1085,31 @@ function SplashScreen({ progress }: { progress: number }) {
   );
   const sub = LOADING_SUBS[subIndex] ?? LOADING_SUBS[0];
   return (
-    <div
-      className="flex min-h-dvh flex-col bg-[#000000] text-[#e8eef5]"
-    >
-      <main className="flex flex-1 flex-col items-center justify-center px-6 pb-safe pt-safe text-center">
-        <div className="xia-splash-in flex flex-col items-center">
-          <h1>
-            <Brand large />
-          </h1>
-          <div className="mt-10 flex h-5 items-center justify-center" role="status" aria-live="polite">
-            <p key={sub} className="xia-sub-in font-mono text-sm text-[#d9e96f]">
-              {sub}
-              <span aria-hidden="true" className="animate-pulse">
-                …
-              </span>
-            </p>
-          </div>
+    <StatusScreen
+      message={
+        <p key={sub} className={`xia-sub-in ${statusMessageCls}`}>
+          {sub}
+          <span aria-hidden="true" className="animate-pulse">
+            …
+          </span>
+        </p>
+      }
+      action={
+        <div
+          className="h-full w-full overflow-hidden rounded-full bg-[#263650]"
+          role="progressbar"
+          aria-label="Loading XIA"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(progress)}
+        >
           <div
-            className="mt-4 h-1.5 w-[min(20rem,80vw)] overflow-hidden rounded-full bg-[#263650]"
-            role="progressbar"
-            aria-label="Loading XIA"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(progress)}
-          >
-            <div
-              className="h-full rounded-full bg-[#d9e96f] transition-[width] duration-100 ease-linear motion-reduce:transition-none"
-              style={{ width: `${progress}%` }}
-            />
-          </div>
+            className="h-full rounded-full bg-[#d9e96f] transition-[width] duration-100 ease-linear motion-reduce:transition-none"
+            style={{ width: `${progress}%` }}
+          />
         </div>
-      </main>
-    </div>
+      }
+    />
   );
 }
 
@@ -2205,13 +2236,14 @@ export function App() {
 
   if (notFound) {
     return (
-      <div className="flex min-h-dvh flex-col bg-[#000000] text-[#e8eef5]">
-        <main className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-          <h1><Brand /></h1>
-          <p className="mt-8 font-mono text-sm text-[#d9e96f]">404 — Page not found.</p>
-          <a href="/market" className={`${limeBtn} mt-4`}>MARKET</a>
-        </main>
-      </div>
+      <StatusScreen
+        message={<p className={statusMessageCls}>404 — Page not found.</p>}
+        action={
+          <a href="/market" className={statusBtnCls}>
+            Go to Market
+          </a>
+        }
+      />
     );
   }
   if (showSplash) {
@@ -2219,17 +2251,18 @@ export function App() {
   }
   if (state.error || !state.data) {
     return (
-      <div className="flex min-h-dvh flex-col bg-[#000000] text-[#e8eef5]">
-          <main className="flex flex-1 flex-col items-center justify-center px-6 pb-safe pt-safe text-center">
-          <h1>
-            <Brand />
-          </h1>
-          <p className="mt-8 font-mono text-sm text-[#d9e96f]">Failed to load.</p>
-          <button type="button" className={`${limeBtn} mt-4`} onClick={() => state.refetch()}>
-            RETRY
+      <StatusScreen
+        message={<p className={statusMessageCls}>Failed to load.</p>}
+        action={
+          <button
+            type="button"
+            className={statusBtnCls}
+            onClick={() => state.refetch()}
+          >
+            Try Again
           </button>
-        </main>
-      </div>
+        }
+      />
     );
   }
 
