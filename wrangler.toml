@@ -1,0 +1,11 @@
+# XIA data API Worker -> https://data.usexia.workers.dev
+# Worker name "data" + account subdomain "usexia".
+name = "data"
+main = "worker/src/index.ts"
+compatibility_date = "2024-12-18"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "xia-data"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "worker/migrations"

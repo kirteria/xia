@@ -1,0 +1,604 @@
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+}
+
+/* Chia palette: lime #d9e96f, slate navy #34445e, black base. */
+:root {
+  color-scheme: dark;
+  --bg: #000000;
+  --surface: #0a121f;
+  --surface2: #101c2d;
+  --text: #e8eef5;
+  --dim: #93a5bd;
+  --border: #2b3d5a;
+  --accent: #d9e96f;
+  --on-accent: #34445e;
+  --slate: #34445e;
+  --green: #d9e96f;
+  --red: #d9e96f;
+  --radius: 4px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface2);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+}
+
+::selection {
+  background: #d9e96f;
+  color: #34445e;
+}
+
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2.25rem;
+  }
+}
+
+/* First-loading splash */
+@keyframes xia-splash-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes xia-sub-in {
+  from {
+    opacity: 0.45;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.xia-splash-in {
+  animation: xia-splash-in 0.6s ease-out both;
+}
+
+.xia-sub-in {
+  animation: xia-sub-in 0.18s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xia-splash-in,
+  .xia-sub-in {
+    animation: none;
+  }
+}
+
+/* Small shake for an empty/invalid deploy input box */
+@keyframes xia-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-4px);
+  }
+  40% {
+    transform: translateX(4px);
+  }
+  60% {
+    transform: translateX(-3px);
+  }
+  80% {
+    transform: translateX(3px);
+  }
+}
+
+.xia-shake {
+  animation: xia-shake 0.35s ease-in-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xia-shake {
+    animation: none;
+  }
+}
+
+/* Token list grid, shared by the desktop header and every row so the
+   columns always line up: Tick, Minted, Floor, Block.
+   Mobile keeps its two-column row (Tick + Floor); Minted/Block cells are
+   hidden there and shown in the sub-row instead. */
+.xia-token-grid {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.5rem;
+  align-items: baseline;
+}
+.xia-token-head {
+  display: none;
+}
+@media (min-width: 768px) {
+  .xia-token-grid {
+    grid-template-columns:
+      minmax(0, 0.85fr) minmax(0, 1.6fr) minmax(0, 0.85fr) minmax(0, 1.05fr);
+    gap: 1.25rem;
+    align-items: center;
+  }
+  .xia-token-head {
+    display: grid;
+  }
+}
+/* Market token list: fills the screen height (header, search,
+   panel chrome and footer subtracted), then scrolls inside itself
+   on mobile and desktop alike — the list never grows the page.
+   Desktop subtracts less because the nav is one row there. The
+   right section (chart + Inscription Details) is exactly
+   screen-height on desktop and never scrolls: Inscription
+   Details keeps its natural height at the bottom and the chart
+   flexes to fill the height left above it, shrinking on a short
+   screen instead of pushing the column into a scroll. Mobile
+   stacks it under the list at natural height with a fixed-height
+   chart. */
+.xia-market-list {
+  height: calc(100dvh - 21.625rem);
+  min-height: 20rem;
+  overflow-y: auto;
+}
+.xia-chart-svg {
+  height: 9rem;
+}
+@media (min-width: 1024px) {
+  .xia-market-list {
+    height: calc(100dvh - 19.625rem);
+  }
+  .xia-market-side {
+    height: calc(100dvh - 12.875rem);
+    overflow: hidden;
+  }
+  .xia-market-side > :not(.xia-market-chart-panel) {
+    flex: none;
+  }
+  .xia-market-chart-panel {
+    display: flex;
+    flex: 1 1 0%;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .xia-market-chart-body {
+    display: flex;
+    flex: 1 1 0%;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .xia-market-chart-body > :not(.xia-chart) {
+    flex: none;
+  }
+  .xia-chart {
+    display: flex;
+    flex: 1 1 0%;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .xia-chart > :not(.xia-chart-svg) {
+    flex: none;
+  }
+  .xia-chart-svg {
+    flex: 1 1 0%;
+    height: auto;
+    min-height: 3rem;
+  }
+}
+/* Deploy JSON box: max screen height (header, panel chrome and
+   footer subtracted), following the screen on mobile and desktop
+   alike; content longer than the box scrolls inside it instead
+   of stretching the box or the page. Desktop subtracts less
+   because the nav is one row there and the box sits beside the
+   deploy form. */
+.xia-json-box {
+  height: calc(100dvh - 19.125rem);
+  min-height: 17rem;
+  overflow-y: auto;
+}
+@media (min-width: 1024px) {
+  .xia-json-box {
+    height: calc(100dvh - 17.125rem);
+  }
+}
+/* Footer box: 3rem plus the bottom safe-area inset, with the
+   status bar (indexer dot left, gas estimate right, center
+   empty) centered in the whole box (not pushed to the top by
+   safe-area padding). */
+.xia-footer {
+  height: calc(
+    3rem + var(--twsa-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))
+  );
+}
+
+/* Explorer stat value change (Chia Price, Last Block): smooth
+   lime blink first, the number swaps at the blink peak, then it
+   fades back to the plain lime value. */
+@keyframes xia-value-blink {
+  0%,
+  100% {
+    background-color: transparent;
+    color: #d9e96f;
+    box-shadow: none;
+  }
+  50% {
+    background-color: #d9e96f;
+    color: #34445e;
+    box-shadow: 0 0 14px rgba(217, 233, 111, 0.55);
+  }
+}
+
+.xia-value-blink {
+  animation: xia-value-blink 0.9s ease-in-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xia-value-blink {
+    animation: none;
+  }
+}
+
+/* Latest Block section: no blinking values. A new block row
+   smoothly grows in at the top, pushing the rows below it down
+   with it, then settles at the normal row height. */
+@keyframes xia-block-row-in {
+  from {
+    min-height: 0;
+    max-height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    opacity: 0;
+    transform: translateY(-0.375rem);
+  }
+  to {
+    min-height: 2.75rem;
+    max-height: 2.75rem;
+    padding-top: 0.375rem;
+    padding-bottom: 0.375rem;
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.xia-block-row-in {
+  overflow: hidden;
+  animation: xia-block-row-in 0.6s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xia-block-row-in {
+    animation: none;
+  }
+}
+
+/* Pending status in Explorer, Activity and Trade History:
+   slow blink while the bundle sits in the mempool. Success
+   and Failed never blink. */
+@keyframes xia-pending-blink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.3;
+  }
+}
+
+.xia-pending-blink {
+  animation: xia-pending-blink 1.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xia-pending-blink {
+    animation: none;
+  }
+}
+
+/* Footer indexer dot blinks while indexing; steady once Indexed. */
+@keyframes xia-dot-blink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.2;
+  }
+}
+
+.xia-dot-blink {
+  animation: xia-dot-blink 1s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xia-dot-blink {
+    animation: none;
+  }
+}
+
+/* Trade token popup opens centered on screen. */
+@keyframes xia-popup-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.xia-popup-in {
+  animation: xia-popup-in 0.18s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xia-popup-in {
+    animation: none;
+  }
+}
+
+/* Select Token, Select Lot and Inscription Inspector popups all
+   share exactly the same box size, mobile and desktop alike:
+   28rem wide on mobile, a wide 48rem rectangle on desktop, and
+   30.8125rem tall on both (capped only by a short screen). That
+   height is the Select Token box at full size: header 3.0625rem
+   + search 3.125rem + card list 24.5rem + popup borders
+   0.125rem. The list shows 5 lines, then scrolls inside — one
+   token per line on mobile, two tokens per line on desktop.
+   Cards are locked to 4.25rem so 5 lines fill the list exactly
+   (0.75rem padding top and bottom + 5 x 4.25rem cards + 4 x
+   0.5rem gaps = 24.5rem) with no partial sixth line peeking.
+   Popups are the only centered, capped surface; the page itself
+   always fills the screen. */
+.xia-select-token-popup,
+.xia-inspector-popup {
+  max-width: 28rem;
+  height: min(30.8125rem, calc(100dvh - 2rem));
+  max-height: calc(100dvh - 2rem);
+}
+.xia-select-token-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  gap: 0.5rem;
+}
+.xia-select-token-list > button {
+  height: 4.25rem;
+}
+@media (min-width: 768px) {
+  .xia-select-token-popup,
+  .xia-inspector-popup {
+    max-width: 48rem;
+  }
+  .xia-select-token-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+/* Select Lot has no search bar, so its list is the search
+   section taller (27.625rem). Its cards stretch to 4.825rem so
+   the same 5 lines fill that taller list exactly — same box
+   size as Select Token, no blank strip and no partial sixth
+   line. Card content is centered, so the extra height reads as
+   padding. */
+.xia-select-token-list.xia-select-lot-list > button {
+  height: 4.825rem;
+}
+
+/* Inscription Inspector popup (Explorer Latest Tokens ticker):
+   same box size as Select Token above, and that box NEVER
+   grows — 14 rows in one column on mobile, two columns of 7
+   on desktop (column flow, so Block Deployed stays right
+   under Coin ID there too). The field rows stretch to fill
+   the whole box height, so adding rows only tightens the
+   spacing between values; no blank area is left at the
+   bottom and the popup height is unchanged. */
+.xia-inspector-rows {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+.xia-inspector-rows > div {
+  flex: 1 1 0%;
+  align-items: center;
+}
+@media (min-width: 768px) {
+  .xia-inspector-rows {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(7, minmax(0, 1fr));
+    grid-auto-flow: column;
+    column-gap: 2.5rem;
+    font-size: 0.875rem;
+  }
+}
+/* Trade order book grid, Dexie style, shared by the header and
+   every order row: Price (XCH), Amount, Total (ticker) and
+   Total (offer) for that same price — exactly four columns, all the
+   same width with the same spacing between them, titles and
+   values centered in their column. No extra action column pushing
+   Total (offer) over to the right; Cancel sits on its own line
+   under an own offer. The book sits in a min-width wrapper inside
+   a horizontal scroller, so on a small screen (or with long
+   values) it scrolls left/right instead of squeezing the columns. */
+.xia-book-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(4.625rem, 1fr));
+  gap: 0.375rem;
+  align-items: center;
+}
+
+/* Order book Sell and Buy boxes: locked to exactly the same size.
+   Every row is 2.75rem tall; the box shows 5 rows on mobile and
+   7 rows on desktop, and all content scrolls inside it, so
+   expanding a same-price group never resizes the box. An empty
+   side keeps the same locked height with its placeholder text
+   centered in the box. */
+.xia-book-list {
+  height: calc(5 * 2.75rem);
+}
+@media (min-width: 768px) {
+  .xia-book-list {
+    height: calc(7 * 2.75rem);
+  }
+}
+/* Trade History grid, same style as the order book: header titles
+   and values centered in their column. Columns are fluid with a
+   minimum each, so the table always fills the panel width and the
+   Status column sits at the far right on desktop; the min-width
+   wrapper keeps it scrolling left/right on a small screen instead
+   of squeezing, with Status at the far right end of the scroll.
+   Columns: Action, Ticker, Amount, Value, Buyer, Seller, Block,
+   Date, Status. Value is XCH on Buy/Sell only, "-" otherwise. */
+.xia-history-grid {
+  display: grid;
+  grid-template-columns:
+    minmax(5.5rem, 0.9fr) minmax(4.5rem, 0.7fr) minmax(5.5rem, 0.9fr)
+    minmax(6.5rem, 1fr) minmax(7.5rem, 1.2fr) minmax(7.5rem, 1.2fr)
+    minmax(6.5rem, 1fr) minmax(11.5rem, 1.8fr) minmax(6.5rem, 1fr);
+  gap: 0.375rem;
+  align-items: center;
+}
+
+/* Trade History list: always fixed at 6 rows on mobile, 10 on
+   desktop, then it scrolls inside itself. Rows are locked to
+   2.0625rem in App.tsx (text-sm line + py-1.5 + border), so
+   the height is exactly that many rows, no partial row. The
+   box keeps that size even when empty or with fewer rows, so
+   the empty-state text centers in the same box. */
+.xia-trade-history-list {
+  height: calc(6 * 2.0625rem);
+  overflow-y: auto;
+}
+@media (min-width: 1024px) {
+  .xia-trade-history-list {
+    height: calc(10 * 2.0625rem);
+  }
+}
+/* Mint card auto-focused from Market's Mint (ticker) button, and
+   Latest Tokens row auto-focused from a Mint card's Explorer
+   text: lime frame so the focused token is visible on touch too,
+   where DOM focus alone shows nothing. */
+.xia-mint-focused,
+.xia-explorer-focused {
+  border-color: #d9e96f;
+  box-shadow: inset 0 0 0 1px #d9e96f;
+}
+
+/* Explorer tables, same centered style as Trade History: titles
+   and values centered in their column, fluid columns with a
+   minimum each inside a min-width horizontal scroller, so a
+   small screen scrolls left/right instead of squeezing. Latest
+   Block: Block, Hash, Time, Inscription. Latest Transactions
+   (and Activity, same grid): Type, Ticker, Amount, Value,
+   Address, Block, Date, Status — Value is XCH on Buy/Sell
+   and paid Mint (total mint price; free mint "-"), "-"
+   otherwise (Send XCH too) — one
+   Address column for every type, no Buyer/Seller pair. Latest
+   Tokens: Ticker, Name, Supply, Mint Price (XCH per lot,
+   "-" when free), Minted, Deployer, Block Deployed, Floor.
+   All three sections are locked to exactly
+   the same box size: the header row plus 5 value rows on
+   mobile, 7 on desktop. Header and values sit in the one
+   .xia-explorer-list scroller and scroll together inside the
+   box, up/down and sideways on a small screen — the box never
+   grows or shrinks with the row count, and an empty section
+   keeps the same size with its text centered in the visible
+   width (sticky, one container width wide). */
+.xia-explorer-block-grid {
+  display: grid;
+  grid-template-columns:
+    minmax(7rem, 1fr) minmax(16rem, 2.2fr) minmax(11.5rem, 1.6fr)
+    minmax(5.5rem, 0.8fr);
+  gap: 0.375rem;
+  align-items: center;
+}
+.xia-explorer-tx-grid {
+  display: grid;
+  grid-template-columns:
+    minmax(5.5rem, 0.9fr) minmax(4.5rem, 0.7fr) minmax(5.5rem, 0.9fr)
+    minmax(6.5rem, 1fr) minmax(7.5rem, 1.2fr) minmax(6.5rem, 1fr)
+    minmax(11.5rem, 1.8fr) minmax(6.5rem, 1fr);
+  gap: 0.375rem;
+  align-items: center;
+}
+.xia-explorer-token-grid {
+  display: grid;
+  grid-template-columns:
+    minmax(5.5rem, 0.8fr) minmax(10rem, 1.5fr) minmax(8rem, 1.1fr)
+    minmax(7.5rem, 1fr) minmax(9rem, 1.2fr) minmax(7.5rem, 1.1fr)
+    minmax(8.5rem, 1.1fr) minmax(7rem, 1fr);
+  gap: 0.375rem;
+  align-items: center;
+}
+/* Locked Explorer box: 1.375rem header row (fixed in App.tsx)
+   + 5 rows of 2.75rem on mobile, 7 on desktop. One scroller
+   for header and values together, both directions. */
+.xia-explorer-list {
+  height: calc(1.375rem + 5 * 2.75rem);
+  overflow: auto;
+  container-type: inline-size;
+}
+.xia-explorer-empty {
+  position: sticky;
+  left: 0;
+  width: 100cqw;
+  height: calc(5 * 2.75rem);
+}
+@media (min-width: 768px) {
+  .xia-explorer-list {
+    height: calc(1.375rem + 7 * 2.75rem);
+  }
+  .xia-explorer-empty {
+    height: calc(7 * 2.75rem);
+  }
+}
+/* Inscription lot card flip: Transfer turns the same box over to its
+   form instead of opening a panel under the list. */
+.xia-flip {
+  perspective: 1000px;
+}
+.xia-flip-inner {
+  position: relative;
+  height: 100%;
+  transform-style: preserve-3d;
+  transition: transform 0.45s ease;
+}
+.xia-flip-inner.is-flipped {
+  transform: rotateY(180deg);
+}
+.xia-flip-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+.xia-flip-back {
+  transform: rotateY(180deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .xia-flip-inner {
+    transition: none;
+  }
+}
