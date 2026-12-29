@@ -26,7 +26,7 @@ Rules live in Chia puzzles, not in a server database.
 
 ## Routes
 
-`/market` `/market/{ticker}-{coinId}` `/trade` `/trade/select/{ticker}-{coinId}` `/trade/token/{ticker}-{coinId}` `/deploy` `/mint` `/mint/token/{ticker}-{coinId}` `/explorer` `/explorer/token/{ticker}-{coinId}` `/wallet` `/wallet/{address}` `/activity` `/activity/{address}` `/docs` `/oauth/callback`
+`/market` `/market/{ticker}-{coinId}` `/trade` `/trade/select/{ticker}-{coinId}` `/trade/token/{ticker}-{coinId}` `/deploy` `/mint` `/mint/token/{ticker}-{coinId}` `/explorer` `/explorer/token/{ticker}-{coinId}` `/wallet` `/wallet/user/{address}` `/activity` `/activity/{address}` `/docs` `/oauth/callback`
 
 ## API
 

@@ -7,7 +7,7 @@ const valid = (p: string) => {
     (v === "trade" && (r.length === 0 || (r.length === 2 && ["select","token"].includes(r[0])))) ||
     (v === "mint" && (r.length === 0 || (r.length === 2 && r[0] === "token"))) ||
     (v === "explorer" && (r.length === 0 || (r.length === 2 && r[0] === "token"))) ||
-    ((v === "wallet" || v === "activity") && r.length <= 1) || (v === "address" && r.length === 1) ||
+    (v === "wallet" && (r.length === 0 || (r.length === 2 && r[0] === "user"))) || (v === "activity" && r.length <= 1) ||
     ((v === "deploy" || v === "docs") && r.length === 0);
 };
 export const onRequest: PagesFunction = async ({ request, env, next }) => {

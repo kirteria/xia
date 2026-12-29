@@ -58,7 +58,6 @@ type View =
   | "deploy"
   | "explorer"
   | "wallet"
-  | "address"
   | "activity"
   | "docs";
 // ------------------------------------------------------------- ROUTES
@@ -68,7 +67,7 @@ type View =
 //           /trade/token/{ticker}-{coinId}
 //   /deploy  /mint  /mint/token/{ticker}-{coinId} (lime border)
 //   /explorer  /explorer/token/{ticker}-{coinId} (inspector popup)
-//   /wallet  /wallet/{address}  /address/{address}
+//   /wallet  /wallet/user/{address}
 //   /activity  /activity/{address}
 //   /docs  /oauth/callback
 // {coinId} is the token deploy id, so two deploys of one ticker
@@ -94,7 +93,6 @@ const ROUTE_VIEWS: View[] = [
   "deploy",
   "explorer",
   "wallet",
-  "address",
   "activity",
   "docs",
 ];
@@ -137,8 +135,8 @@ function parseRoute(pathname: string): Route {
     (route.view === "trade" && (rest.length === 0 || (rest.length === 2 && ["select","token"].includes(rest[0])))) ||
     (route.view === "mint" && (rest.length === 0 || (rest.length === 2 && rest[0] === "token"))) ||
     (route.view === "explorer" && (rest.length === 0 || (rest.length === 2 && rest[0] === "token"))) ||
-    ((route.view === "wallet" || route.view === "activity") && rest.length <= 1) ||
-    (route.view === "address" && rest.length === 1) ||
+    (route.view === "wallet" && (rest.length === 0 || (rest.length === 2 && rest[0] === "user"))) ||
+    (route.view === "activity" && rest.length <= 1) ||
     ((route.view === "deploy" || route.view === "docs") && rest.length === 0);
   if (!valid) { route.notFound = true; return route; }
   if (route.view === "market" && rest[0]) route.tokenSlug = rest[0];
@@ -156,11 +154,9 @@ function parseRoute(pathname: string): Route {
     route.explorerPopup = true;
     route.tokenSlug = rest[1];
   }
-  if (
-    (route.view === "wallet" || route.view === "activity" || route.view === "address") &&
-    rest[0]
-  )
-    route.address = rest[0];
+  if (route.view === "wallet" && rest[0] === "user" && rest[1])
+    route.address = rest[1];
+  if (route.view === "activity" && rest[0]) route.address = rest[0];
   route.ticker = slugTicker(route.tokenSlug);
   return route;
 }
@@ -753,7 +749,7 @@ const EMPTY_TOKEN: Token = {
 function AddressLink({address,label,onOpen,className=""}:{address:string;label:string;onOpen?:(a:string)=>void;className?:string}) {
   if (!address.startsWith("xch1")) return <span className={className}>{label}</span>;
   return (
-    <a href={`/address/${address}`} aria-label={`Address ${label} public wallet`}
+    <a href={`/wallet/user/${address}`} aria-label={`Address ${label} public wallet`}
       className={`no-underline outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#d9e96f] ${className}`}
       onClick={onOpen ? (e)=>{e.preventDefault();onOpen(address);} : undefined}>{label}</a>
   );
@@ -1238,13 +1234,14 @@ export function App() {
   const [routeAddress, setRouteAddress] = useState<string | null>(
     INITIAL_ROUTE.address,
   );
-  // Wallet route address: /wallet/{address} or
-  // /address/{address}. Derive it from the pathname too, so a
+  // Wallet route address: /wallet/user/{address}. Derive it
+  // from the pathname too, so a
   // direct load can never fall back to the locked screen.
   // Own wallet = the connected vault address, or the TEST4
   // deployer mock while disconnected (plain /wallet and
-  // /wallet/{mock} are the mock own wallet, Send XCH shown,
-  // Wallet tab selected). Any other /wallet/{address} is a
+  // /wallet/user/{mock} are the mock own wallet, Send XCH
+  // shown, Wallet tab selected). Any other
+  // /wallet/user/{address} is a
   // public visit: read-only, no Send, Wallet tab not
   // selected. Same route, different address, different mode.
   const pathnameRoute =
@@ -1253,8 +1250,7 @@ export function App() {
       : parseRoute(window.location.pathname);
   const publicRouteAddress =
     routeAddress ??
-    ((view === "wallet" || view === "address") &&
-    (pathnameRoute.view === "wallet" || pathnameRoute.view === "address")
+    (view === "wallet" && pathnameRoute.view === "wallet"
       ? pathnameRoute.address
       : null);
   // Header top-right wallet button: Connect Wallet ⇄ Disconnect.
@@ -2272,11 +2268,9 @@ export function App() {
         return slug ? `/explorer/token/${slug}` : "/explorer";
       }
       case "wallet": {
-        const address = publicRouteAddress ?? vaultCtx?.address;
-        return address ? `/wallet/${address}` : "/wallet";
-      }
-      case "address": {
-        return publicRouteAddress ? `/address/${publicRouteAddress}` : "/market";
+        return publicRouteAddress
+          ? `/wallet/user/${publicRouteAddress}`
+          : "/wallet";
       }
       case "activity": {
         const address = routeAddress ?? vaultCtx?.address;
@@ -2556,7 +2550,7 @@ export function App() {
     setRouteAddress(address);
     setExplorerTokenPopupTicker(null);
     setTradeMenuOpen(false);
-    setView("address");
+    setView("wallet");
   };
   const navItems: { id: View; label: string }[] = [
     { id: "market", label: "Market" },
@@ -6995,7 +6989,6 @@ export function App() {
         {view === "explorer" && renderExplorer()}
         {view === "wallet" &&
           (isOwnWallet ? renderWallet() : renderPublicWallet())}
-        {view === "address" && renderPublicWallet()}
         {view === "activity" &&
           (walletConnected ? renderActivity() : renderLocked("Activity"))}
         {view === "docs" && <DocsSection />}
