@@ -16,10 +16,13 @@ import {
   setFeeMojos,
   addressToPh,
   cloudBurn,
+  cloudAcceptBid,
   cloudBuy,
   cloudCancel,
+  cloudCancelBid,
   cloudDeploy,
   cloudMint,
+  cloudPlaceBid,
   cloudSell,
   cloudSendXch,
   cloudTransfer,
@@ -50,6 +53,7 @@ type State = ApiResponse<typeof api, "getState">;
 type Token = State["tokens"][number];
 type Coin = State["coins"][number];
 type Offer = State["offers"][number];
+type Bid = State["bids"][number] & { isMine: boolean };
 type ChainEvent = State["events"][number];
 type View =
   | "market"
@@ -306,7 +310,7 @@ const puzzleHashToAddress = (puzzleHashHex: string): string | null => {
 // Failed when the wallet rejects it.
 type TradeHistoryRow = {
   key: string;
-  action: "BUY" | "SELL" | "CANCEL";
+  action: "BUY" | "SELL" | "CANCEL" | "BID" | "CANCEL BID";
   ticker: string;
   amount: number;
   valueXch: number | null;
@@ -341,6 +345,9 @@ type PendingKind =
   | "buy"
   | "sell"
   | "cancel"
+  | "bid"
+  | "cancelBid"
+  | "acceptBid"
   | "transfer"
   | "burn"
   | "send";
@@ -509,6 +516,20 @@ const walletActivity = (
     event.summary.endsWith(`burned by ${own}`)
   ) {
     return { action: "Burn", label: `Burn ${ticker} ${atBlock}` };
+  }
+  if (
+    event.kind === "BID" &&
+    ticker &&
+    event.detail.startsWith(`Buyer ${own} ·`)
+  ) {
+    return { action: "Bid", label: `Bid ${ticker} ${atBlock}` };
+  }
+  if (
+    event.kind === "CANCEL BID" &&
+    ticker &&
+    event.detail.startsWith(`Buyer ${own} ·`)
+  ) {
+    return { action: "Cancel Bid", label: `Cancel Bid ${ticker} ${atBlock}` };
   }
   if (event.kind === "XCH SEND" && event.detail.startsWith(`from ${own} ·`)) {
     return { action: "Send XCH", label: `Send XCH ${atBlock}` };
@@ -1689,6 +1710,15 @@ export function App() {
   // Sell lot popup (Select Lot), same centered popup as Select Token
   // but with no search bar.
   const [tradeLotMenuOpen, setTradeLotMenuOpen] = useState(false);
+  // Buy Instant Select Lot popup and Sell Bids Select Bid popup,
+  // same centered popup as Sell Select Lot.
+  const [tradeBuyLotMenuOpen, setTradeBuyLotMenuOpen] = useState(false);
+  const [tradeBidMenuOpen, setTradeBidMenuOpen] = useState(false);
+  const [tradeBuyMode, setTradeBuyMode] = useState<"instant" | "bids">("instant");
+  const [tradeSellMode, setTradeSellMode] = useState<"instant" | "bids">("instant");
+  const [tradeBidPrice, setTradeBidPrice] = useState("");
+  const [tradeBidShake, setTradeBidShake] = useState(false);
+  const [tradeSelectedBidId, setTradeSelectedBidId] = useState<number | null>(null);
   // Buy box Offer copy: the copy icon stays a copy icon and only
   // turns full lime for the offer just copied, then back to dim.
   const [tradeCopiedOfferId, setTradeCopiedOfferId] = useState<number | null>(null);
@@ -1704,11 +1734,13 @@ export function App() {
   // Token / lot popups: Escape closes them and the page behind stays
   // still while their own card list scrolls.
   useEffect(() => {
-    if (!tradeMenuOpen && !tradeLotMenuOpen) return;
+    if (!tradeMenuOpen && !tradeLotMenuOpen && !tradeBuyLotMenuOpen && !tradeBidMenuOpen) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key === "Escape") {
         setTradeMenuOpen(false);
         setTradeLotMenuOpen(false);
+        setTradeBuyLotMenuOpen(false);
+        setTradeBidMenuOpen(false);
       }
     };
     const prevOverflow = document.body.style.overflow;
@@ -1718,7 +1750,7 @@ export function App() {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", onKey);
     };
-  }, [tradeMenuOpen, tradeLotMenuOpen]);
+  }, [tradeMenuOpen, tradeLotMenuOpen, tradeBuyLotMenuOpen, tradeBidMenuOpen]);
   const [tradeBuyOfferId, setTradeBuyOfferId] = useState<number | null>(null);
   // Order book price levels expanded to show each offer at that
   // price, keyed by `${ticker}:${price}`. Only levels with more
@@ -1737,6 +1769,14 @@ export function App() {
   // in wallet, processing) until the row is gone on success, or
   // back to the idle X if rejected. No checkmark state.
   const [tradeCancelId, setTradeCancelId] = useState<number | null>(null);
+  const [tradeBidPhase, setTradeBidPhase] = useState<
+    "idle" | "confirm" | "processing" | "view" | "rejected"
+  >("idle");
+  const [tradeAcceptPhase, setTradeAcceptPhase] = useState<
+    "idle" | "confirm" | "processing" | "view" | "rejected"
+  >("idle");
+  // Bid being cancelled: its X spins like a listed offer X.
+  const [tradeCancelBidId, setTradeCancelBidId] = useState<number | null>(null);
   const [tradeBuyError, setTradeBuyError] = useState("");
   const [tradeSellError, setTradeSellError] = useState("");
 
@@ -1932,6 +1972,14 @@ export function App() {
         ? Number(cancel.form.offerId ?? 0) || null
         : null,
     );
+    setTradeBidPhase(walletPhase("bid"));
+    setTradeAcceptPhase(walletPhase("acceptBid"));
+    const cancelBid = pendingFlows.find((f) => f.kind === "cancelBid");
+    setTradeCancelBidId(
+      cancelBid && cancelBid.stage !== "done"
+        ? Number(cancelBid.form.bidId ?? 0) || null
+        : null,
+    );
   }, [pendingFlows]);
 
   // Restore form context for flows that survived a refresh, once.
@@ -1970,6 +2018,13 @@ export function App() {
       } else if (flow.kind === "sell") {
         if (form.coinId) setTradeSellCoinId(Number(form.coinId));
         if (form.price) setTradeSellPrice(form.price);
+      } else if (flow.kind === "bid") {
+        setTradeBuyMode("bids");
+        if (form.price) setTradeBidPrice(form.price);
+      } else if (flow.kind === "acceptBid") {
+        setTradeSellMode("bids");
+        if (form.bidId) setTradeSelectedBidId(Number(form.bidId));
+        if (form.coinId) setTradeSellCoinId(Number(form.coinId));
       }
     }
     // Only the flows present on first load.
@@ -1990,6 +2045,11 @@ export function App() {
       setTradeLotMenuOpen(false);
       setTradeSellCoinId(null);
       setTradeSellPrice(null);
+    } else if (flow.kind === "bid") {
+      setTradeBidPrice("");
+    } else if (flow.kind === "acceptBid") {
+      setTradeBidMenuOpen(false);
+      setTradeSelectedBidId(null);
     } else if (flow.kind === "transfer") {
       setTransferTo("");
       if (flow.form.coinId) closeWalletAction(Number(flow.form.coinId));
@@ -2233,7 +2293,11 @@ export function App() {
               flow.resultHeight,
               flow.resultTxId,
             );
-            if (result === "failed" && flow.kind !== "cancel") {
+            if (
+              result === "failed" &&
+              flow.kind !== "cancel" &&
+              flow.kind !== "cancelBid"
+            ) {
               setPendingFlows((prev) =>
                 prev.map((f) =>
                   f.key === flow.key
@@ -2391,8 +2455,12 @@ export function App() {
   // vault, lots owned by its delegate puzzle are mine and show
   // the vault address (never the delegate address), offers and
   // events likewise. Disconnected: plain indexer data.
-  const data: State = (() => {
-    if (!vaultCtx?.delegatePh) return rawData;
+  const data: State & { bids: Bid[] } = (() => {
+    if (!vaultCtx?.delegatePh)
+      return {
+        ...rawData,
+        bids: (rawData.bids ?? []).map((b) => ({ ...b, isMine: false })),
+      };
     const delegateAddress = phToAddress(vaultCtx.delegatePh);
     const delegateShort = shortAddress(delegateAddress);
     const vaultShort = shortAddress(vaultCtx.address);
@@ -2425,6 +2493,10 @@ export function App() {
           o.buyerAddress === delegateAddress ? vaultCtx.address : o.buyerAddress,
         buyerLabel:
           o.buyerAddress === delegateAddress ? vaultShort : o.buyerLabel,
+      })),
+      bids: (rawData.bids ?? []).map((b) => ({
+        ...b,
+        isMine: b.buyerAddress === vaultCtx.address,
       })),
       events: rawData.events.map((e) => ({
         ...e,
@@ -4428,16 +4500,34 @@ export function App() {
       (max, g) => Math.max(max, g.totalAmount),
       0,
     );
-    // No buy-offer (bid) data exists yet: the Buy side of the
-    // book shows its empty state until real bids land.
+    // Buy side of the book: real open bids, highest price first
+    // just below the divider, grouped by same price like asks.
+    const openBids = data.bids
+      .filter((b) => b.ticker === token.ticker && b.status === "open")
+      .sort((a, b) => b.priceXch - a.priceXch || a.id - b.id);
     type BidLevel = {
       key: string;
       priceXch: number;
-      count: number;
+      bids: Bid[];
       lotAmount: number;
       totalAmount: number;
     };
     const bidLevels: BidLevel[] = [];
+    for (const bid of openBids) {
+      const last = bidLevels[bidLevels.length - 1];
+      if (last && last.priceXch === bid.priceXch) {
+        last.bids.push(bid);
+        last.totalAmount += bid.amount;
+      } else {
+        bidLevels.push({
+          key: `bid:${token.ticker}:${bid.priceXch}`,
+          priceXch: bid.priceXch,
+          bids: [bid],
+          lotAmount: bid.amount,
+          totalAmount: bid.amount,
+        });
+      }
+    }
     const maxBidTotal = bidLevels.reduce(
       (max, g) => Math.max(max, g.totalAmount),
       0,
@@ -4465,6 +4555,12 @@ export function App() {
     // for owning zero lots of this ticker.
     const displaySellCoin = sellCoin ?? sellPopupLots[0];
     const allSellLotsListed = !sellCoin && sellPopupLots.length > 0;
+    // Sell Bids: every other wallet's bid, highest first; own
+    // bids never show in Select Bid. Accept uses the first
+    // unlisted own lot (sellCoin).
+    const acceptBids = openBids.filter((b) => !b.isMine);
+    const selectedBid =
+      acceptBids.find((b) => b.id === tradeSelectedBidId) ?? acceptBids[0];
     const displayListedOffer = displaySellCoin
       ? openOffers.find((o) => o.coinDbId === displaySellCoin.id)
       : undefined;
@@ -4499,7 +4595,45 @@ export function App() {
             ? (o.descendantCoinId ?? o.coinId)
             : o.coinId,
       }))
-      .sort((a, b) => (b.block ?? 0) - (a.block ?? 0))
+      .concat(
+        data.bids
+          .filter((b) => b.ticker === token.ticker)
+          .flatMap((b) => {
+            const rows: TradeHistoryRow[] = [
+              {
+                key: `bid-${b.id}`,
+                action: "BID" as const,
+                ticker: b.ticker,
+                amount: b.amount,
+                valueXch: b.priceXch,
+                buyer: shortAddress(b.buyerAddress),
+                seller: b.sellerAddress
+                  ? shortAddress(b.sellerAddress)
+                  : "—",
+                block: b.createdHeight,
+                status: "Success" as const,
+                at: Date.parse(b.historyAt),
+                coinId: null,
+              },
+            ];
+            if (b.status === "cancelled")
+              rows.push({
+                key: `cancel-bid-${b.id}`,
+                action: "CANCEL BID" as const,
+                ticker: b.ticker,
+                amount: b.amount,
+                valueXch: b.priceXch,
+                buyer: shortAddress(b.buyerAddress),
+                seller: "—",
+                block: b.cancelledHeight ?? b.createdHeight,
+                status: "Success" as const,
+                at: Date.parse(b.historyAt),
+                coinId: null,
+              });
+            return rows;
+          }),
+      )
+      .sort((a, b) => (b.block ?? 0) - (a.block ?? 0) || (b.at ?? 0) - (a.at ?? 0))
       .slice(0, 50);
     // In-flight and rejected buy/sell/cancel sit on top from
     // the same pending rows Explorer + Activity show: Pending
@@ -4509,16 +4643,25 @@ export function App() {
       .filter(
         (row) =>
           row.ticker === token.ticker &&
-          (row.kind === "buy" || row.kind === "sell" || row.kind === "cancel"),
+          (row.kind === "buy" ||
+            row.kind === "sell" ||
+            row.kind === "cancel" ||
+            row.kind === "bid" ||
+            row.kind === "cancelBid" ||
+            row.kind === "acceptBid"),
       )
       .map((row) => ({
         key: row.id,
         action:
           row.kind === "buy"
             ? ("BUY" as const)
-            : row.kind === "sell"
+            : row.kind === "sell" || row.kind === "acceptBid"
               ? ("SELL" as const)
-              : ("CANCEL" as const),
+              : row.kind === "bid"
+                ? ("BID" as const)
+                : row.kind === "cancelBid"
+                  ? ("CANCEL BID" as const)
+                  : ("CANCEL" as const),
         ticker: row.ticker,
         amount: row.amount,
         valueXch: row.kind === "cancel" ? null : row.valueXch,
@@ -4562,6 +4705,11 @@ export function App() {
       setTradeSellShake(false);
       setTradeBuyError("");
       setTradeSellError("");
+      setTradeSelectedBidId(null);
+      setTradeBidPrice("");
+      setTradeBidShake(false);
+      setTradeBuyLotMenuOpen(false);
+      setTradeBidMenuOpen(false);
     };
 
     // Copy the full offer1… value from the Buy box. Clipboard API
@@ -4797,6 +4945,225 @@ export function App() {
           });
           void refreshBalance(ctx);
           return { height: result.height, txId: res.targetCoinId };
+        },
+      );
+    };
+
+    // Place Bid / Accept Bid / Cancel Bid run the same pending
+    // sequence: Confirm in Wallet... -> Placing.../Accepting...
+    // (pending BID/SELL row in Trade History + Explorer +
+    // Activity) -> View on History. Cancel Bid X spins with a
+    // CANCEL BID pending row, like a listed offer cancel.
+    const bidTokenOf = () => {
+      const record = data.registry?.state.find(
+        (r) => r.ticker === token.ticker,
+      );
+      if (!record)
+        throw new Error(`${token.ticker} not in registry state — refresh.`);
+      return {
+        tickerId: record.tickerId,
+        deployId: record.deployId,
+        lot: record.lot,
+      };
+    };
+
+    const submitPlaceBid = (e: FormEvent) => {
+      e.preventDefault();
+      if (tradeBidPhase === "view") {
+        const flow = flowFor("bid");
+        if (flow) openPendingHistory(flow.pending.id);
+        return;
+      }
+      if (!hasToken || tradeBidPhase !== "idle" || !walletConnected) return;
+      setNotice("");
+      setError("");
+      setTradeBuyError("");
+      let priceMojos = 0n;
+      try {
+        priceMojos = parseXchMojos(tradeBidPrice);
+      } catch {
+        priceMojos = 0n;
+      }
+      if (priceMojos <= 0n) {
+        setTradeBidShake(false);
+        requestAnimationFrame(() => setTradeBidShake(true));
+        return;
+      }
+      const priceXch = Number(priceMojos) / MOJOS_PER_XCH;
+      const now = Date.now();
+      startFlow(
+        {
+          key: "bid",
+          kind: "bid",
+          stage: "confirm",
+          confirmAt: now,
+          mempoolAt: now + 1_000,
+          viewUntil: null,
+          rejectedUntil: null,
+          result: "unknown",
+          resultHeight: null,
+          resultTxId: null,
+          pending: {
+            id: newPendingId(),
+            kind: "bid",
+            explorerType: "BID",
+            activityAction: "Bid",
+            ticker: token.ticker,
+            amount: token.mintLot,
+            amountText: fmtInt(token.mintLot),
+            valueXch: priceXch,
+            activityValueXch: priceXch,
+            address: shortAddress(data.wallet.address),
+            fullAddress: data.wallet.address || null,
+            buyer: shortAddress(data.wallet.address),
+            seller: "—",
+            at: now + 1_000,
+          },
+          form: { price: tradeBidPrice },
+        },
+        async (popup) => {
+          const { auth, ctx } = requireWallet();
+          const res = await cloudPlaceBid(
+            auth, ctx, bidTokenOf(), priceMojos, popup,
+          );
+          if (!res.offer)
+            throw new Error("Bid offer was not created — nothing placed.");
+          const result = await api.placeBid({
+            ticker: token.ticker,
+            amount: token.mintLot,
+            priceMojos: Number(priceMojos),
+            buyerAddress: ctx.address,
+            offerString: res.offer,
+            cloudOfferId: res.cloudOfferId ?? undefined,
+            height: data.height,
+          });
+          return { height: result.height };
+        },
+      );
+    };
+
+    const submitAcceptBid = () => {
+      if (tradeAcceptPhase === "view") {
+        const flow = flowFor("acceptBid");
+        if (flow) openPendingHistory(flow.pending.id);
+        return;
+      }
+      if (
+        !selectedBid || !sellCoin ||
+        tradeAcceptPhase !== "idle" || !walletConnected
+      )
+        return;
+      setNotice("");
+      setError("");
+      setTradeSellError("");
+      const bid = selectedBid;
+      const coin = sellCoin;
+      const now = Date.now();
+      startFlow(
+        {
+          key: "acceptBid",
+          kind: "acceptBid",
+          stage: "confirm",
+          confirmAt: now,
+          mempoolAt: now + 1_000,
+          viewUntil: null,
+          rejectedUntil: null,
+          result: "unknown",
+          resultHeight: null,
+          resultTxId: null,
+          pending: {
+            id: newPendingId(),
+            kind: "acceptBid",
+            explorerType: "SELL",
+            activityAction: "Sell",
+            ticker: bid.ticker,
+            amount: bid.amount,
+            amountText: fmtInt(bid.amount),
+            valueXch: bid.priceXch,
+            activityValueXch: bid.priceXch,
+            address: shortAddress(bid.buyerAddress),
+            fullAddress: bid.buyerAddress,
+            buyer: shortAddress(bid.buyerAddress),
+            seller: shortAddress(data.wallet.address),
+            at: now + 1_000,
+          },
+          form: { bidId: String(bid.id), coinId: String(coin.id) },
+        },
+        async (popup) => {
+          const { auth, ctx } = requireWallet();
+          await requireUnspent(coin);
+          const { offerString } = await api.fetchBidOffer({
+            bidId: bid.id,
+            coinDbId: coin.id,
+            sellerAddress: ctx.address,
+          });
+          const res = await cloudAcceptBid(
+            auth, ctx, lotOf(coin), bidTokenOf(), offerString,
+            BigInt(bid.priceMojos), addressToPh(bid.buyerAddress), popup,
+          );
+          const result = await api.acceptBid({
+            bidId: bid.id,
+            coinDbId: coin.id,
+            sellerAddress: ctx.address,
+            height: res.height,
+          });
+          void refreshBalance(ctx);
+          return { height: result.height, txId: res.targetCoinId };
+        },
+      );
+    };
+
+    const submitCancelBid = (bidId: number) => {
+      if (tradeCancelBidId !== null) return;
+      const bid = data.bids.find((b) => b.id === bidId);
+      if (!bid || !bid.isMine) return;
+      setNotice("");
+      setError("");
+      const now = Date.now();
+      startFlow(
+        {
+          key: `cancelBid:${bidId}`,
+          kind: "cancelBid",
+          stage: "confirm",
+          confirmAt: now,
+          mempoolAt: now + 1_000,
+          viewUntil: null,
+          rejectedUntil: null,
+          result: "unknown",
+          resultHeight: null,
+          resultTxId: null,
+          pending: {
+            id: newPendingId(),
+            kind: "cancelBid",
+            explorerType: "CANCEL BID",
+            activityAction: "Cancel Bid",
+            ticker: bid.ticker,
+            amount: bid.amount,
+            amountText: fmtInt(bid.amount),
+            valueXch: bid.priceXch,
+            activityValueXch: bid.priceXch,
+            address: shortAddress(data.wallet.address),
+            fullAddress: data.wallet.address || null,
+            buyer: shortAddress(data.wallet.address),
+            seller: "—",
+            at: now + 1_000,
+          },
+          form: { bidId: String(bidId) },
+        },
+        async (popup) => {
+          const { auth, ctx } = requireWallet();
+          const { cloudOfferId } = await api.fetchBidCancel({
+            bidId,
+            buyerAddress: ctx.address,
+          });
+          await cloudCancelBid(auth, ctx, cloudOfferId, popup);
+          const result = await api.cancelBid({
+            bidId,
+            buyerAddress: ctx.address,
+            height: data.height,
+          });
+          void refreshBalance(ctx);
+          return { height: result.height };
         },
       );
     };
@@ -5247,68 +5614,136 @@ export function App() {
                       maxBidTotal > 0
                         ? (level.totalAmount / maxBidTotal) * 100
                         : 0;
-                    const bidRow = (
-                      key: string,
-                      count: number,
-                      sub: boolean,
-                    ) => (
-                      <div
-                        key={key}
-                        className={`xia-book-grid relative h-11 items-center overflow-hidden border-b border-[#1d2c44] px-2 ${
-                          sub ? "bg-[#0d1728]" : ""
-                        }`}
-                      >
-                        {!sub && (
+                    // One bid row: never selectable. Own bid carries
+                    // the cancel X at the far right, same position
+                    // as the expand arrow / listed offer X; it
+                    // spins while cancelling. No X disconnected
+                    // (isMine is false then).
+                    const bidRow = (bid: Bid, sub: boolean) => {
+                      const cancelling = tradeCancelBidId === bid.id;
+                      return (
+                        <div
+                          key={bid.id}
+                          className={`xia-book-grid relative h-11 items-center overflow-hidden border-b border-[#1d2c44] px-2 ${
+                            sub ? "bg-[#0d1728]" : ""
+                          }`}
+                        >
+                          {!sub && level.bids.length === 1 && (
+                            <div
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-y-0 right-0 bg-[#d9e96f]/10"
+                              style={{ width: `${depthPct}%` }}
+                            />
+                          )}
+                          <div className="relative min-w-0 text-center">
+                            <span
+                              className={`whitespace-nowrap font-mono text-sm tabular-nums ${
+                                levelIdx === 0 && !sub
+                                  ? "font-bold text-[#d9e96f]"
+                                  : "text-[#e8eef5]"
+                              }`}
+                            >
+                              {fmtPrice(bid.priceXch)}
+                            </span>
+                          </div>
+                          <div className="relative whitespace-nowrap text-center font-mono text-sm tabular-nums text-[#e8eef5]">
+                            {fmtInt(bid.amount)}
+                          </div>
+                          <div className="relative whitespace-nowrap text-center font-mono text-sm tabular-nums text-[#93a5bd]">
+                            {fmtInt(bid.amount)}
+                          </div>
+                          <div className="relative flex h-8 items-center justify-center whitespace-nowrap text-center font-mono text-sm tabular-nums text-[#e8eef5]">
+                            <span>1</span>
+                            {bid.isMine && (
+                              <button
+                                type="button"
+                                className={`${bookEdgeIconCls} flex h-8 min-h-0 w-8 items-center justify-end disabled:opacity-100`}
+                                aria-label={`Cancel bid ${fmtInt(bid.amount)} ${bid.ticker} at ${fmtPrice(bid.priceXch)} XCH`}
+                                aria-live="polite"
+                                disabled={cancelling}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  submitCancelBid(bid.id);
+                                }}
+                              >
+                                {cancelling ? (
+                                  <svg
+                                    className="h-[18px] w-[18px] animate-spin motion-reduce:animate-none"
+                                    viewBox="0 0 24 24"
+                                    fill="none"
+                                    aria-hidden="true"
+                                  >
+                                    <circle
+                                      cx="12"
+                                      cy="12"
+                                      r="9"
+                                      stroke="currentColor"
+                                      strokeOpacity="0.25"
+                                      strokeWidth="3"
+                                    />
+                                    <path
+                                      d="M21 12a9 9 0 0 0-9-9"
+                                      stroke="currentColor"
+                                      strokeWidth="3"
+                                      strokeLinecap="round"
+                                    />
+                                  </svg>
+                                ) : (
+                                  <span aria-hidden="true">✕</span>
+                                )}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    };
+                    const only = level.bids[0];
+                    if (level.bids.length === 1 && only) return bidRow(only, false);
+                    return (
+                      <Fragment key={level.key}>
+                        <div
+                          onClick={() => toggleAskGroup(level.key)}
+                          className="xia-book-grid relative h-11 cursor-pointer items-center overflow-hidden border-b border-[#1d2c44] px-2 hover:bg-[#101c2d]"
+                        >
                           <div
                             aria-hidden="true"
                             className="pointer-events-none absolute inset-y-0 right-0 bg-[#d9e96f]/10"
                             style={{ width: `${depthPct}%` }}
                           />
-                        )}
-                        <div className="relative min-w-0 text-center">
-                          <span
-                            className={`whitespace-nowrap font-mono text-sm tabular-nums ${
-                              levelIdx === 0 && !sub
-                                ? "font-bold text-[#d9e96f]"
-                                : "text-[#e8eef5]"
-                            }`}
-                          >
-                            {fmtPrice(level.priceXch)}
-                          </span>
-                        </div>
-                        <div className="relative whitespace-nowrap text-center font-mono text-sm tabular-nums text-[#e8eef5]">
-                          {fmtInt(level.lotAmount)}
-                        </div>
-                        <div className="relative whitespace-nowrap text-center font-mono text-sm tabular-nums text-[#93a5bd]">
-                          {fmtInt(level.lotAmount * count)}
-                        </div>
-                        {count > 1 ? (
+                          <div className="relative min-w-0 text-center">
+                            <span
+                              className={`whitespace-nowrap font-mono text-sm tabular-nums ${
+                                levelIdx === 0
+                                  ? "font-bold text-[#d9e96f]"
+                                  : "text-[#e8eef5]"
+                              }`}
+                            >
+                              {fmtPrice(level.priceXch)}
+                            </span>
+                          </div>
+                          <div className="relative whitespace-nowrap text-center font-mono text-sm tabular-nums text-[#e8eef5]">
+                            {fmtInt(level.lotAmount)}
+                          </div>
+                          <div className="relative whitespace-nowrap text-center font-mono text-sm tabular-nums text-[#93a5bd]">
+                            {fmtInt(level.totalAmount)}
+                          </div>
                           <button
                             type="button"
                             aria-expanded={expanded}
-                            aria-label={`${expanded ? "Collapse" : "Expand"} ${count} buy offers at ${fmtPrice(level.priceXch)} XCH`}
-                            onClick={() => toggleAskGroup(level.key)}
+                            aria-label={`${expanded ? "Collapse" : "Expand"} ${level.bids.length} buy offers at ${fmtPrice(level.priceXch)} XCH`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleAskGroup(level.key);
+                            }}
                             className="relative flex h-8 w-full items-center justify-center whitespace-nowrap text-center font-mono text-sm tabular-nums text-[#e8eef5]"
                           >
-                            <span>{fmtInt(count)}</span>
+                            <span>{fmtInt(level.bids.length)}</span>
                             <span aria-hidden="true" className={bookEdgeIconCls}>
                               {expanded ? "▲" : "▼"}
                             </span>
                           </button>
-                        ) : (
-                          <div className="relative flex h-8 items-center justify-center whitespace-nowrap text-center font-mono text-sm tabular-nums text-[#e8eef5]">
-                            <span>1</span>
-                          </div>
-                        )}
-                      </div>
-                    );
-                    return (
-                      <Fragment key={level.key}>
-                        {bidRow(level.key, level.count, false)}
-                        {expanded &&
-                          Array.from({ length: level.count }, (_, i) =>
-                            bidRow(`${level.key}:${i}`, 1, true),
-                          )}
+                        </div>
+                        {expanded && level.bids.map((bid) => bidRow(bid, true))}
                       </Fragment>
                     );
                   })}
@@ -5319,21 +5754,19 @@ export function App() {
         </Panel>
 
         {/* Buy left, Sell right; stacked up/down on mobile. Both
-            boxes are locked to the exact same size on mobile and
-            desktop: same fixed height, rows spread through the
-            body, action button pinned at the bottom, so neither
-            box resizes with its content or status text. The "-"
-            rows (Lot / Price / Seller / Coin / Offer / Wallet in
-            Buy, the Lot/price boxes and Floor / Receive in Sell)
-            show ONLY when no ticker is deployed at all. With a
-            ticker deployed but nothing to buy or sell, each box
-            shows the original empty state instead: its text
-            centered in the middle of the same-size box, button
-            still pinned at the bottom, disabled. */}
-        <div className="grid shrink-0 gap-3 md:min-h-[23rem] md:flex-1 md:grid-cols-2">
+            boxes locked to the exact same size, each with 50/50
+            Instant | Bids tabs at the top. Buy Instant picks a
+            listed lot (Select Lot, own offers hidden, lowest
+            first) with Coin / Offer / Price Lot rows. Buy Bids
+            places a bid at a price with Floor / Listed Bids /
+            Balance rows. Sell Instant lists a lot with Receive /
+            Listed Lots rows. Sell Bids accepts a bid (Select
+            Bid, own bids hidden, highest first) with Coin /
+            Offer / Receive rows. */}
+        <div className="grid shrink-0 gap-3 md:min-h-[25rem] md:flex-1 md:grid-cols-2">
           <Panel
             title="Buy"
-            className="flex min-h-[23rem] flex-col md:h-full"
+            className="flex min-h-[25rem] flex-col md:h-full"
             bodyClassName="flex min-h-0 flex-1 flex-col"
             right={
               <span className="font-mono text-[11px] text-[#93a5bd]">
@@ -5341,139 +5774,252 @@ export function App() {
               </span>
             }
           >
-            {hasToken && !buyOffer ? (
-              <div className="xia-empty-state px-2">
-                <p className="text-center font-mono text-sm text-[#93a5bd]">
-                  {asks.length === 0
-                    ? `No sell offers for ${token.ticker} yet.`
-                    : "Only your sell offers listed."}
-                </p>
-              </div>
-            ) : (
-            <div className="flex min-h-0 flex-1 flex-col justify-between gap-2">
-                {detailRow(
-                  "Lot",
-                  buyOffer ? (
-                    <>
-                      {fmtInt(buyOffer.amount)}{" "}
-                      <span className="text-[#d9e96f]">{buyOffer.ticker}</span>
-                    </>
-                  ) : (
-                    "-"
-                  ),
-                )}
-                {detailRow(
-                  "Price",
-                  buyOffer ? `${fmtPrice(buyOffer.priceXch)} XCH` : "-",
-                )}
-                {detailRow(
-                  "Seller",
-                  buyOffer ? <AddressLink address={buyOffer.sellerAddress} label={shortAddress(buyOffer.sellerAddress)} onOpen={openAddress} className="text-[#e8eef5]" /> : "-",
-                )}
-                {detailRow("Coin", buyOffer ? trunc(buyOffer.coinId, 12) : "-")}
-                {/* Under Coin: the offer value, offer1… with a copy
-                    icon on its right, no box. After copying, the
-                    same icon just turns full lime, then back to dim. */}
-                <div className="flex items-center justify-between gap-2 font-mono text-sm">
-                  <span className="shrink-0 text-[#93a5bd]">Offer</span>
-                  <span className="flex min-w-0 items-center gap-1">
-                    <span
-                      title={buyOffer?.offerString}
-                      className="min-w-0 truncate text-right font-bold text-[#e8eef5]"
-                    >
-                      {buyOffer ? trunc(buyOffer.offerString, 13) : "-"}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={!buyOffer}
-                      className={`flex h-8 min-h-0 w-8 shrink-0 items-center justify-center bg-transparent outline-none transition-colors [-webkit-tap-highlight-color:transparent] focus:outline-none focus-visible:outline-none active:outline-none disabled:cursor-not-allowed disabled:opacity-40 ${
-                        buyOffer && tradeCopiedOfferId === buyOffer.id
-                          ? "text-[#d9e96f]"
-                          : "text-[#93a5bd]"
-                      }`}
-                      aria-label={
-                        buyOffer && tradeCopiedOfferId === buyOffer.id
-                          ? "Offer copied"
-                          : "Copy offer"
-                      }
-                      title={
-                        buyOffer && tradeCopiedOfferId === buyOffer.id
-                          ? "Copied"
-                          : "Copy"
-                      }
-                      aria-live="polite"
-                      onClick={() => {
-                        if (buyOffer) void copyTradeOffer(buyOffer);
-                      }}
-                    >
-                      <svg
-                        width="16"
-                        height="16"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        aria-hidden="true"
+            <div role="tablist" aria-label="Buy mode" className="mb-3 grid grid-cols-2 border border-[#2b3d5a]">
+              {(["instant", "bids"] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  role="tab"
+                  aria-selected={tradeBuyMode === mode}
+                  className={`h-10 min-w-0 truncate px-2 font-mono text-sm font-bold ${
+                    tradeBuyMode === mode
+                      ? "bg-[#d9e96f] text-[#34445e]"
+                      : "bg-transparent text-[#93a5bd] hover:text-[#e8eef5]"
+                  }`}
+                  onClick={() => setTradeBuyMode(mode)}
+                >
+                  {mode === "instant" ? "Instant" : "Bids"}
+                </button>
+              ))}
+            </div>
+            {tradeBuyMode === "instant" ? (
+              <>
+                {hasToken && !buyOffer ? (
+                  <div className="xia-empty-state px-2">
+                    <p className="text-center font-mono text-sm text-[#93a5bd]">
+                      {asks.length === 0
+                        ? `No sell offers for ${token.ticker} yet.`
+                        : "Only your sell offers listed."}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="flex min-h-0 flex-1 flex-col gap-3">
+                    <div>
+                      <div className={`${labelCls} leading-tight`}>Lot</div>
+                      <button
+                        type="button"
+                        disabled={!buyOffer}
+                        aria-haspopup="dialog"
+                        aria-expanded={tradeBuyLotMenuOpen}
+                        aria-label={
+                          buyOffer
+                            ? `Select lot, current ${fmtInt(buyOffer.amount)} ${buyOffer.ticker} at ${fmtPrice(buyOffer.priceXch)} XCH`
+                            : `Select lot, no ${token.ticker} sell offers`
+                        }
+                        onClick={() => setTradeBuyLotMenuOpen(true)}
+                        className="flex h-11 w-full items-center border border-[#2b3d5a] bg-[#101c2d] px-3 text-left font-mono text-sm font-bold text-[#e8eef5] disabled:cursor-not-allowed disabled:opacity-60"
                       >
-                        <rect x="9" y="9" width="12" height="12" rx="2" />
-                        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                      </svg>
-                    </button>
-                  </span>
-                </div>
-                {detailRow("Wallet", `${balanceXch > 0 && balanceXch < 0.00005 ? fmtTiny(balanceXch) : balanceXch.toFixed(4)} XCH`)}
-            </div>
-            )}
-            <div className="mt-auto pt-3">
-              {buyOffer && buyOffer.priceXch > balanceXch && (
-                <p className="mb-2 font-mono text-xs font-bold text-[#d9e96f]">
-                  Insufficient XCH balance.
-                </p>
-              )}
-              {tradeBuyError && (
-                <p role="status" className="mb-2 font-mono text-xs font-bold text-[#d9e96f]">
-                  {tradeBuyError}
-                </p>
-              )}
-              <button
-                type="button"
-                className={tradeBtnCls}
-                aria-label={
-                  tradeBuyPhase === "view"
-                    ? "View on History"
-                    : buyOffer
-                      ? `Buy ${fmtInt(buyOffer.amount)} ${buyOffer.ticker} for ${fmtPrice(buyOffer.priceXch)} XCH`
-                      : `Buy ${token.ticker}, no sell offers`
-                }
-                aria-live="polite"
-                disabled={
-                  tradeBuyPhase !== "view" &&
-                  (!buyOffer ||
-                    buyOffer.priceXch > balanceXch ||
-                    !walletConnected)
-                }
-                onClick={() => submitTradeBuy()}
-              >
-                {tradeBuyPhase === "confirm"
-                  ? "Confirm in Wallet..."
-                  : tradeBuyPhase === "processing"
-                    ? "Buying..."
-                    : tradeBuyPhase === "view"
-                      ? "View on History"
-                      : tradeBuyPhase === "rejected"
-                        ? "Rejected"
+                        {buyOffer ? (
+                          <>
+                            {fmtInt(buyOffer.amount)}
+                            <span className="ml-1.5 text-[#d9e96f]">
+                              {buyOffer.ticker}
+                            </span>
+                          </>
+                        ) : (
+                          "-"
+                        )}
+                      </button>
+                    </div>
+                    <div className="flex min-h-0 flex-1 flex-col justify-center gap-2.5">
+                      {detailRow("Coin", buyOffer ? trunc(buyOffer.coinId, 12) : "-")}
+                      <div className="flex items-center justify-between gap-2 font-mono text-sm">
+                        <span className="shrink-0 text-[#93a5bd]">Offer</span>
+                        <span className="flex min-w-0 items-center gap-1">
+                          <span
+                            title={buyOffer?.offerString}
+                            className="min-w-0 truncate text-right font-bold text-[#e8eef5]"
+                          >
+                            {buyOffer ? trunc(buyOffer.offerString, 13) : "-"}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={!buyOffer}
+                            className={`flex h-8 min-h-0 w-8 shrink-0 items-center justify-center bg-transparent outline-none transition-colors [-webkit-tap-highlight-color:transparent] focus:outline-none focus-visible:outline-none active:outline-none disabled:cursor-not-allowed disabled:opacity-40 ${
+                              buyOffer && tradeCopiedOfferId === buyOffer.id
+                                ? "text-[#d9e96f]"
+                                : "text-[#93a5bd]"
+                            }`}
+                            aria-label={
+                              buyOffer && tradeCopiedOfferId === buyOffer.id
+                                ? "Offer copied"
+                                : "Copy offer"
+                            }
+                            title={
+                              buyOffer && tradeCopiedOfferId === buyOffer.id
+                                ? "Copied"
+                                : "Copy"
+                            }
+                            aria-live="polite"
+                            onClick={() => {
+                              if (buyOffer) void copyTradeOffer(buyOffer);
+                            }}
+                          >
+                            <svg
+                              width="16"
+                              height="16"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              aria-hidden="true"
+                            >
+                              <rect x="9" y="9" width="12" height="12" rx="2" />
+                              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                            </svg>
+                          </button>
+                        </span>
+                      </div>
+                      {detailRow(
+                        "Price Lot",
+                        buyOffer ? `${fmtPrice(buyOffer.priceXch)} XCH` : "-",
+                      )}
+                    </div>
+                  </div>
+                )}
+                <div className="mt-auto pt-3">
+                  {buyOffer && buyOffer.priceXch > balanceXch && (
+                    <p className="mb-2 font-mono text-xs font-bold text-[#d9e96f]">
+                      Insufficient XCH balance.
+                    </p>
+                  )}
+                  {tradeBuyError && (
+                    <p role="status" className="mb-2 font-mono text-xs font-bold text-[#d9e96f]">
+                      {tradeBuyError}
+                    </p>
+                  )}
+                  <button
+                    type="button"
+                    className={tradeBtnCls}
+                    aria-label={
+                      tradeBuyPhase === "view"
+                        ? "View on History"
                         : buyOffer
-                          ? `Buy ${fmtInt(buyOffer.amount)} ${buyOffer.ticker}`
-                          : `Buy ${token.ticker}`}
-              </button>
-            </div>
+                          ? `Buy ${fmtInt(buyOffer.amount)} ${buyOffer.ticker} for ${fmtPrice(buyOffer.priceXch)} XCH`
+                          : `Buy ${token.ticker}, no sell offers`
+                    }
+                    aria-live="polite"
+                    disabled={
+                      tradeBuyPhase !== "view" &&
+                      (!buyOffer ||
+                        buyOffer.priceXch > balanceXch ||
+                        !walletConnected)
+                    }
+                    onClick={() => submitTradeBuy()}
+                  >
+                    {tradeBuyPhase === "confirm"
+                      ? "Confirm in Wallet..."
+                      : tradeBuyPhase === "processing"
+                        ? "Buying..."
+                        : tradeBuyPhase === "view"
+                          ? "View on History"
+                          : tradeBuyPhase === "rejected"
+                            ? "Rejected"
+                            : buyOffer
+                              ? `Buy ${fmtInt(buyOffer.amount)} ${buyOffer.ticker}`
+                              : `Buy ${token.ticker}`}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <form
+                onSubmit={submitPlaceBid}
+                noValidate
+                className="flex min-h-0 flex-1 flex-col"
+              >
+                <div className="flex min-h-0 flex-1 flex-col gap-3">
+                  <div>
+                    <label className={`${labelCls} leading-tight`} htmlFor="trade-bid-price">
+                      Price (XCH per Lot)
+                    </label>
+                    <input
+                      id="trade-bid-price"
+                      aria-label="Bid price in XCH per lot"
+                      disabled={!hasToken}
+                      className={`${inputCls} h-11${tradeBidShake ? " xia-shake" : ""}`}
+                      inputMode="decimal"
+                      placeholder={hasToken ? "Price (XCH per lot)" : "-"}
+                      value={tradeBidPrice}
+                      onChange={(e) => {
+                        setTradeBidPrice(e.target.value);
+                        setTradeBidShake(false);
+                      }}
+                    />
+                  </div>
+                  <div className="flex min-h-0 flex-1 flex-col justify-center gap-2.5">
+                    {detailRow(
+                      "Floor",
+                      token.floorXch === null
+                        ? hasToken
+                          ? "No offers yet"
+                          : "-"
+                        : `${fmtPrice(token.floorXch)} XCH`,
+                    )}
+                    {detailRow("Listed Bids", fmtInt(openBids.length))}
+                    {detailRow(
+                      "Balance",
+                      `${balanceXch > 0 && balanceXch < 0.00005 ? fmtTiny(balanceXch) : balanceXch.toFixed(4)} XCH`,
+                    )}
+                  </div>
+                </div>
+                <div className="pt-3">
+                  {Number(tradeBidPrice) > 0 && Number(tradeBidPrice) > balanceXch && (
+                    <p className="mb-2 font-mono text-xs font-bold text-[#d9e96f]">
+                      Insufficient XCH balance.
+                    </p>
+                  )}
+                  {tradeBuyError && (
+                    <p role="status" className="mb-2 font-mono text-xs font-bold text-[#d9e96f]">
+                      {tradeBuyError}
+                    </p>
+                  )}
+                  <button
+                    type="submit"
+                    className={tradeBtnCls}
+                    aria-label={
+                      tradeBidPhase === "view"
+                        ? "View on History"
+                        : `Place bid for ${fmtInt(token.mintLot)} ${token.ticker}`
+                    }
+                    aria-live="polite"
+                    disabled={
+                      tradeBidPhase !== "view" &&
+                      (!hasToken ||
+                        !walletConnected ||
+                        (Number(tradeBidPrice) > 0 &&
+                          Number(tradeBidPrice) > balanceXch))
+                    }
+                  >
+                    {tradeBidPhase === "confirm"
+                      ? "Confirm in Wallet..."
+                      : tradeBidPhase === "processing"
+                        ? "Placing..."
+                        : tradeBidPhase === "view"
+                          ? "View on History"
+                          : tradeBidPhase === "rejected"
+                            ? "Rejected"
+                            : "Place Bid"}
+                  </button>
+                </div>
+              </form>
+            )}
           </Panel>
 
           <Panel
             title="Sell"
-            className="flex min-h-[23rem] flex-col md:h-full"
+            className="flex min-h-[25rem] flex-col md:h-full"
             bodyClassName="flex min-h-0 flex-1 flex-col"
             right={
               <span className="font-mono text-[11px] text-[#93a5bd]">
@@ -5481,7 +6027,113 @@ export function App() {
               </span>
             }
           >
-            {hasToken && sellPopupLots.length === 0 ? (
+            <div role="tablist" aria-label="Sell mode" className="mb-3 grid grid-cols-2 border border-[#2b3d5a]">
+              {(["instant", "bids"] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  role="tab"
+                  aria-selected={tradeSellMode === mode}
+                  className={`h-10 min-w-0 truncate px-2 font-mono text-sm font-bold ${
+                    tradeSellMode === mode
+                      ? "bg-[#d9e96f] text-[#34445e]"
+                      : "bg-transparent text-[#93a5bd] hover:text-[#e8eef5]"
+                  }`}
+                  onClick={() => setTradeSellMode(mode)}
+                >
+                  {mode === "instant" ? "Instant" : "Bids"}
+                </button>
+              ))}
+            </div>
+            {tradeSellMode === "bids" ? (
+              <>
+                {hasToken && (!selectedBid || !sellCoin) ? (
+                  <div className="xia-empty-state px-2">
+                    <p className="text-center font-mono text-sm text-[#93a5bd]">
+                      {!selectedBid
+                        ? openBids.length === 0
+                          ? `No buy offers for ${token.ticker} yet.`
+                          : "Only your bids listed."
+                        : sellPopupLots.length === 0
+                          ? `No ${token.ticker} lots to sell.`
+                          : "All lots listed. Cancel a listing to accept a bid."}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="flex min-h-0 flex-1 flex-col gap-3">
+                    <div>
+                      <div className={`${labelCls} leading-tight`}>Bid</div>
+                      <button
+                        type="button"
+                        disabled={!selectedBid}
+                        aria-haspopup="dialog"
+                        aria-expanded={tradeBidMenuOpen}
+                        aria-label={
+                          selectedBid
+                            ? `Select bid, current ${fmtInt(selectedBid.amount)} ${selectedBid.ticker} at ${fmtPrice(selectedBid.priceXch)} XCH`
+                            : `Select bid, no ${token.ticker} buy offers`
+                        }
+                        onClick={() => setTradeBidMenuOpen(true)}
+                        className="flex h-11 w-full items-center border border-[#2b3d5a] bg-[#101c2d] px-3 text-left font-mono text-sm font-bold text-[#e8eef5] disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {selectedBid ? (
+                          <>
+                            {fmtInt(selectedBid.amount)}
+                            <span className="ml-1.5 text-[#d9e96f]">
+                              {selectedBid.ticker}
+                            </span>
+                          </>
+                        ) : (
+                          "-"
+                        )}
+                      </button>
+                    </div>
+                    <div className="flex min-h-0 flex-1 flex-col justify-center gap-2.5">
+                      {detailRow("Coin", sellCoin ? trunc(sellCoin.coinId, 12) : "-")}
+                      {detailRow("Offer", selectedBid ? `#${selectedBid.id}` : "-")}
+                      {detailRow(
+                        "Receive",
+                        selectedBid ? `${fmtPrice(selectedBid.priceXch)} XCH` : "-",
+                      )}
+                    </div>
+                  </div>
+                )}
+                <div className="mt-auto pt-3">
+                  {tradeSellError && (
+                    <p role="status" className="mb-2 font-mono text-xs font-bold text-[#d9e96f]">
+                      {tradeSellError}
+                    </p>
+                  )}
+                  <button
+                    type="button"
+                    className={tradeBtnCls}
+                    aria-label={
+                      tradeAcceptPhase === "view"
+                        ? "View on History"
+                        : selectedBid
+                          ? `Accept bid ${fmtInt(selectedBid.amount)} ${selectedBid.ticker} for ${fmtPrice(selectedBid.priceXch)} XCH`
+                          : `Accept bid, no ${token.ticker} buy offers`
+                    }
+                    aria-live="polite"
+                    disabled={
+                      tradeAcceptPhase !== "view" &&
+                      (!selectedBid || !sellCoin || !walletConnected)
+                    }
+                    onClick={() => submitAcceptBid()}
+                  >
+                    {tradeAcceptPhase === "confirm"
+                      ? "Confirm in Wallet..."
+                      : tradeAcceptPhase === "processing"
+                        ? "Accepting..."
+                        : tradeAcceptPhase === "view"
+                          ? "View on History"
+                          : tradeAcceptPhase === "rejected"
+                            ? "Rejected"
+                            : "Accept Bid"}
+                  </button>
+                </div>
+              </>
+            ) : hasToken && sellPopupLots.length === 0 ? (
               <div className="flex min-h-0 flex-1 flex-col">
                 <div className="xia-empty-state px-2">
                   <p className="text-center font-mono text-sm text-[#93a5bd]">
@@ -5500,15 +6152,12 @@ export function App() {
                 </div>
               </div>
             ) : (
-            <form
+              <form
                 onSubmit={submitTradeSell}
                 noValidate
                 className="flex min-h-0 flex-1 flex-col"
               >
                 <div className="flex min-h-0 flex-1 flex-col gap-3">
-                  {/* Lot box shows just the lot, e.g. 1,000 XIA — no
-                      coin id, nothing else. Click opens the Select
-                      Lot popup, same popup as Select Token. */}
                   <div>
                     <div className={`${labelCls} leading-tight`}>Lot</div>
                     <button
@@ -5566,11 +6215,6 @@ export function App() {
                           setTradeSellShake(false);
                         }}
                       />
-                      {/* Last / Floor over the right of the price box:
-                          borderless dimmed text only, no line box, no
-                          active box when clicked, and the two words
-                          sit close together — no wide fixed widths
-                          stretching the spacing between them. */}
                       <div className="absolute right-1 top-1/2 flex -translate-y-1/2 gap-1">
                         <button
                           type="button"
@@ -5604,19 +6248,7 @@ export function App() {
                       </div>
                     </div>
                   </div>
-                  {/* Floor / Receive sit centered in the space
-                      between the price box above and the Sell
-                      button below (equal gap-3 above this block
-                      and pt-3 below it). */}
                   <div className="flex min-h-0 flex-1 flex-col justify-center gap-2.5">
-                    {detailRow(
-                      "Floor",
-                      token.floorXch === null
-                        ? hasToken
-                          ? "No offers yet"
-                          : "-"
-                        : `${fmtPrice(token.floorXch)} XCH`,
-                    )}
                     {detailRow(
                       "Receive",
                       sellCoin && Number.isFinite(sellPriceNum) && sellPriceNum > 0
@@ -5627,8 +6259,6 @@ export function App() {
                             ? "Enter a price"
                             : "-",
                     )}
-                    {/* Listed Lots always shows — 0 Lots when none
-                        listed, never disappears. */}
                     {detailRow(
                       "Listed Lots",
                       `${myListed.length} ${myListed.length === 1 ? "Lot" : "Lots"}`,
@@ -5641,9 +6271,6 @@ export function App() {
                       {tradeSellError}
                     </p>
                   )}
-                  {/* No-ticker empty state: button stays Sell
-                      Ticker ("Sell -"), disabled — never changes
-                      to Mint Ticker. */}
                   <button
                     type="submit"
                     className={tradeBtnCls}
@@ -5655,10 +6282,10 @@ export function App() {
                       tradeSellPhase === "view"
                         ? "View on History"
                         : sellCoin
-                        ? `Sell ${fmtInt(sellCoin.amount)} ${sellCoin.ticker} as an offer`
-                        : displaySellCoin
-                          ? `Sell ${fmtInt(displaySellCoin.amount)} ${displaySellCoin.ticker}, already listed`
-                          : `Sell ${token.ticker}, no lots in wallet`
+                          ? `Sell ${fmtInt(sellCoin.amount)} ${sellCoin.ticker} as an offer`
+                          : displaySellCoin
+                            ? `Sell ${fmtInt(displaySellCoin.amount)} ${displaySellCoin.ticker}, already listed`
+                            : `Sell ${token.ticker}, no lots in wallet`
                     }
                     aria-live="polite"
                   >
@@ -5675,7 +6302,7 @@ export function App() {
                               : `Sell ${token.ticker}`}
                   </button>
                 </div>
-            </form>
+              </form>
             )}
           </Panel>
         </div>
@@ -5767,6 +6394,155 @@ export function App() {
           </div>
         )}
 
+        {/* Buy Instant Select Lot popup: every other wallet's
+            sell offer, each offer its own card, lowest price at
+            the top. Own offers never show. Card subtext is the
+            Maker address; right side amount over Price. */}
+        {tradeBuyLotMenuOpen && (
+          <div
+            className="xia-trade-popup-overlay fixed inset-0 z-40 flex items-center justify-center bg-black/70 p-4"
+            onClick={() => setTradeBuyLotMenuOpen(false)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Select lot"
+              className="xia-popup-in xia-select-token-popup flex w-full flex-col border border-[#3a4f6e] bg-[#0a121f] shadow-lg"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-3 border-b border-[#2b3d5a] px-3 py-2">
+                <span className="font-mono text-[11px] font-bold text-[#d9e96f]">
+                  Select Lot
+                </span>
+                <button
+                  type="button"
+                  aria-label="Close lot list"
+                  onClick={() => setTradeBuyLotMenuOpen(false)}
+                  className="flex h-8 w-8 items-center justify-center border border-[#3a4f6e] font-mono text-sm font-bold text-[#e8eef5]"
+                >
+                  ✕
+                </button>
+              </div>
+              <div className="xia-select-token-list xia-select-lot-list min-h-0 flex-1 content-start overflow-y-auto p-3">
+                {buyable.length === 0 && (
+                  <p className="xia-empty-state col-span-full h-full min-h-[26.125rem] font-mono text-sm text-[#93a5bd]">
+                    No sell offers for {token.ticker} yet.
+                  </p>
+                )}
+                {buyable.map((offer) => (
+                  <button
+                    key={offer.id}
+                    type="button"
+                    aria-current={buyOffer?.id === offer.id ? true : undefined}
+                    aria-label={`Select lot ${fmtInt(offer.amount)} ${offer.ticker}, maker ${shortAddress(offer.sellerAddress)}, price ${fmtPrice(offer.priceXch)} XCH`}
+                    onClick={() => {
+                      setTradeBuyOfferId(offer.id);
+                      setTradeBuyError("");
+                      setTradeBuyLotMenuOpen(false);
+                    }}
+                    className={`flex w-full items-center justify-between gap-3 border px-3 py-3 text-left ${
+                      buyOffer?.id === offer.id
+                        ? "border-[#d9e96f] bg-[#1c2f4d]"
+                        : "border-[#2b3d5a] bg-[#101c2d]"
+                    }`}
+                  >
+                    <span className="min-w-0">
+                      <span className="block truncate font-mono text-base font-bold leading-tight text-[#d9e96f]">
+                        {offer.ticker}
+                      </span>
+                      <span className="mt-0.5 block truncate font-mono text-[11px] leading-tight text-[#93a5bd]">
+                        Maker {shortAddress(offer.sellerAddress)}
+                      </span>
+                    </span>
+                    <span className="flex shrink-0 flex-col items-end justify-center text-right">
+                      <span className="font-mono text-base font-bold leading-tight text-[#e8eef5]">
+                        {fmtInt(offer.amount)}
+                      </span>
+                      <span className="mt-0.5 font-mono text-[11px] leading-tight text-[#93a5bd]">
+                        Price {fmtPrice(offer.priceXch)} XCH
+                      </span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Sell Bids Select Bid popup: every other wallet's bid,
+            each bid its own card, highest price at the top. Own
+            bids never show. */}
+        {tradeBidMenuOpen && (
+          <div
+            className="xia-trade-popup-overlay fixed inset-0 z-40 flex items-center justify-center bg-black/70 p-4"
+            onClick={() => setTradeBidMenuOpen(false)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Select bid"
+              className="xia-popup-in xia-select-token-popup flex w-full flex-col border border-[#3a4f6e] bg-[#0a121f] shadow-lg"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-3 border-b border-[#2b3d5a] px-3 py-2">
+                <span className="font-mono text-[11px] font-bold text-[#d9e96f]">
+                  Select Bid
+                </span>
+                <button
+                  type="button"
+                  aria-label="Close bid list"
+                  onClick={() => setTradeBidMenuOpen(false)}
+                  className="flex h-8 w-8 items-center justify-center border border-[#3a4f6e] font-mono text-sm font-bold text-[#e8eef5]"
+                >
+                  ✕
+                </button>
+              </div>
+              <div className="xia-select-token-list xia-select-lot-list min-h-0 flex-1 content-start overflow-y-auto p-3">
+                {acceptBids.length === 0 && (
+                  <p className="xia-empty-state col-span-full h-full min-h-[26.125rem] font-mono text-sm text-[#93a5bd]">
+                    No buy offers for {token.ticker} yet.
+                  </p>
+                )}
+                {acceptBids.map((bid) => (
+                  <button
+                    key={bid.id}
+                    type="button"
+                    aria-current={selectedBid?.id === bid.id ? true : undefined}
+                    aria-label={`Select bid ${fmtInt(bid.amount)} ${bid.ticker}, maker ${shortAddress(bid.buyerAddress)}, price ${fmtPrice(bid.priceXch)} XCH`}
+                    onClick={() => {
+                      setTradeSelectedBidId(bid.id);
+                      setTradeSellError("");
+                      setTradeBidMenuOpen(false);
+                    }}
+                    className={`flex w-full items-center justify-between gap-3 border px-3 py-3 text-left ${
+                      selectedBid?.id === bid.id
+                        ? "border-[#d9e96f] bg-[#1c2f4d]"
+                        : "border-[#2b3d5a] bg-[#101c2d]"
+                    }`}
+                  >
+                    <span className="min-w-0">
+                      <span className="block truncate font-mono text-base font-bold leading-tight text-[#d9e96f]">
+                        {bid.ticker}
+                      </span>
+                      <span className="mt-0.5 block truncate font-mono text-[11px] leading-tight text-[#93a5bd]">
+                        Maker {shortAddress(bid.buyerAddress)}
+                      </span>
+                    </span>
+                    <span className="flex shrink-0 flex-col items-end justify-center text-right">
+                      <span className="font-mono text-base font-bold leading-tight text-[#e8eef5]">
+                        {fmtInt(bid.amount)}
+                      </span>
+                      <span className="mt-0.5 font-mono text-[11px] leading-tight text-[#93a5bd]">
+                        Price {fmtPrice(bid.priceXch)} XCH
+                      </span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Trade History underneath, same style as the order
             book: title header row, every title and value centered
             in its column, compact rows. Columns Action, Ticker,
@@ -5798,7 +6574,7 @@ export function App() {
             <div className="xia-trade-history-scroll">
               <div className="xia-trade-history-table min-w-[66rem]">
                 <div className="xia-history-grid border-b border-[#2b3d5a] px-2 pb-1.5 text-center font-mono text-[9px] tracking-tight text-[#93a5bd] sm:text-[11px]">
-                  <span className="whitespace-nowrap">Action</span>
+                  <span className="whitespace-nowrap">Type</span>
                   <span className="whitespace-nowrap">Ticker</span>
                   <span className="whitespace-nowrap">Amount</span>
                   <span className="whitespace-nowrap">Value</span>
@@ -5819,7 +6595,7 @@ export function App() {
             <div className="xia-trade-history-scroll">
               <div className="xia-trade-history-table min-w-[66rem]">
                 <div className="xia-history-grid border-b border-[#2b3d5a] px-2 pb-1.5 text-center font-mono text-[9px] tracking-tight text-[#93a5bd] sm:text-[11px]">
-                  <span className="whitespace-nowrap">Action</span>
+                  <span className="whitespace-nowrap">Type</span>
                   <span className="whitespace-nowrap">Ticker</span>
                   <span className="whitespace-nowrap">Amount</span>
                   <span className="whitespace-nowrap">Value</span>
@@ -5966,6 +6742,11 @@ export function App() {
       touchBlock(offer.createdHeight);
       if (offer.filledHeight !== null) touchBlock(offer.filledHeight);
       if (offer.cancelledHeight !== null) touchBlock(offer.cancelledHeight);
+    }
+    for (const bid of data.bids) {
+      touchBlock(bid.createdHeight);
+      if (bid.cancelledHeight !== null) touchBlock(bid.cancelledHeight);
+      if (bid.filledHeight !== null) touchBlock(bid.filledHeight);
     }
     for (const token of data.tokens) touchBlock(token.createdHeight);
     for (const event of data.events) touchBlock(event.height);
@@ -6155,6 +6936,43 @@ export function App() {
         return rows;
       }),
     ];
+    // Bid rows: BID when placed, CANCEL BID when cancelled.
+    // A filled bid settles as the BUY/SELL offer rows above.
+    for (const b of data.bids) {
+      txRows.push({
+        key: `bid-${b.id}`,
+        type: "BID",
+        ticker: b.ticker,
+        amount: b.amount,
+        valueXch: b.priceXch,
+        address: shortAddress(b.buyerAddress),
+        fullAddress: b.buyerAddress,
+        block: b.createdHeight,
+        at: txAt(b.createdHeight),
+        status: "Success",
+        coinId: "",
+        offerString: "",
+        order: b.id,
+      });
+      if (b.status === "cancelled") {
+        const block = b.cancelledHeight ?? b.createdHeight;
+        txRows.push({
+          key: `cancel-bid-${b.id}`,
+          type: "CANCEL BID",
+          ticker: b.ticker,
+          amount: b.amount,
+          valueXch: b.priceXch,
+          address: shortAddress(b.buyerAddress),
+          fullAddress: b.buyerAddress,
+          block,
+          at: Date.parse(b.historyAt),
+          status: "Success",
+          coinId: "",
+          offerString: "",
+          order: b.id,
+        });
+      }
+    }
     // Same-block order: a cancel/buy lands after its sell listing,
     // a mint after its deploy.
     const typeOrder: Record<string, number> = {
@@ -6163,8 +6981,10 @@ export function App() {
       TRANSFER: 2,
       BURN: 2,
       SELL: 3,
+      BID: 3,
       BUY: 4,
       CANCEL: 5,
+      "CANCEL BID": 5,
     };
     const transactions = txRows
       .filter(
@@ -6800,7 +7620,9 @@ export function App() {
       const soldFor =
         own.action === "Buy" || own.action === "Sell"
           ? event.summary.match(/sold for ([\d.]+) XCH/)?.[1]
-          : undefined;
+          : own.action === "Bid" || own.action === "Cancel Bid"
+            ? event.summary.match(/at ([\d.]+) XCH/)?.[1]
+            : undefined;
       // Mint Value: total mint price paid, quantity (from the
       // event detail; an indexed mint event is one lot) x the
       // token's mint price. Free mint reads "-".
@@ -6885,7 +7707,8 @@ export function App() {
     const displayRows = [...pendingRows, ...rows];
 
     const groupOf = (action: string) =>
-      action === "List" || action === "Buy" || action === "Sell" || action === "Cancel"
+      action === "List" || action === "Buy" || action === "Sell" || action === "Cancel" ||
+        action === "Bid" || action === "Cancel Bid"
         ? "trade"
         : action === "Transfer" || action === "Receive" || action === "Send XCH"
           ? "transfer"

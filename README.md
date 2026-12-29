@@ -37,6 +37,7 @@ GET /health
 GET /tokens
 GET /tokens/{ticker}-{coinId}
 GET /offers?ticker=XIA
+GET /bids?ticker=XIA
 GET /transactions?ticker=XIA&status=Success
 GET /blocks/latest
 GET /wallets/{address}/lots

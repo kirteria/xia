@@ -5,6 +5,7 @@
 //   GET /api/tokens
 //   GET /api/tokens/{ticker}-{coinId}
 //   GET /api/offers?ticker=XIA
+//   GET /api/bids?ticker=XIA
 //   GET /api/transactions?ticker=XIA&status=Success
 //   GET /api/blocks/latest
 //   GET /api/wallets/{address}/lots
@@ -119,6 +120,17 @@ const publicLot = (c: State["coins"][number]) => ({
   lineage_depth: c.lineageDepth,
 });
 
+const publicBid = (b: State["bids"][number]) => ({
+  ticker: b.ticker,
+  amount: b.amount,
+  price_mojos: b.priceMojos,
+  buyer: b.buyerAddress,
+  seller: b.sellerAddress,
+  status: b.status,
+  block: b.filledHeight ?? b.cancelledHeight ?? b.createdHeight,
+  date: b.historyAt,
+});
+
 const publicOffer = (o: State["offers"][number]) => ({
   ticker: o.ticker,
   amount: o.amount,
@@ -146,13 +158,21 @@ function transactions(state: State, ticker: string | null, status: string | null
       ? state.offers.find((o) => o.status === "filled" && o.filledHeight === e.height && o.ticker === found)
       : undefined;
     return {
-      type: e.kind === "TRADE" ? "Sell" : e.kind.charAt(0) + e.kind.slice(1).toLowerCase(),
+      type: e.kind === "TRADE" ? "Sell"
+        : e.kind === "BID" ? "Bid"
+        : e.kind === "CANCEL BID" ? "Cancel Bid"
+        : e.kind.charAt(0) + e.kind.slice(1).toLowerCase(),
       ticker: found ?? null,
       amount: e.kind === "DEPLOY" ? (token?.maxSupply ?? null)
         : amount ? Number(amount.replace(/,/g, "")) : null,
       value_mojos: e.kind === "MINT" ? (token && token.mintPriceMojos > 0 ? token.mintPriceMojos : null)
+        : e.kind === "BID" || e.kind === "CANCEL BID"
+          ? ((state.bids ?? []).find((b) => b.ticker === found && b.createdHeight <= e.height && e.summary.includes(`${b.priceMojos / MOJOS_PER_XCH}`))?.priceMojos
+            ?? (Math.round(Number(/at ([\d.]+) XCH/.exec(e.summary)?.[1] ?? 0) * MOJOS_PER_XCH) || null))
         : filled ? filled.priceMojos : null,
       address: e.kind === "DEPLOY" ? (token?.deployerAddress ?? null)
+        : e.kind === "BID" || e.kind === "CANCEL BID"
+          ? ((state.bids ?? []).find((b) => b.ticker === found && b.buyerLabel !== "" && e.detail.includes(b.buyerLabel))?.buyerAddress ?? null)
         : filled ? filled.buyerAddress : null,
       block: e.height,
       summary: e.summary,
@@ -321,11 +341,19 @@ export default {
       if (actionMatch && request.method === "POST") {
         const name = actionMatch[1] as string;
         if (name.startsWith("get")) throw new Error("Read actions are GET.");
-        return json(
-          await runAction(env, name, await request.json().catch(() => ({}))),
-          200,
-          origin,
+        const result = await runAction(
+          env,
+          name,
+          await request.json().catch(() => ({})),
         );
+        // A mutation must show on the next state read (a placed
+        // bid in the book, a cancelled bid gone), never behind
+        // the stale-while-revalidate cache.
+        if (!name.startsWith("fetch"))
+          await env.DB.prepare("DELETE FROM cache WHERE key='state'")
+            .run()
+            .catch(() => {});
+        return json(result, 200, origin);
       }
 
       // Public read API
@@ -352,6 +380,20 @@ export default {
               .filter((o) => !ticker || o.ticker === ticker)
               .filter((o) => status === "all" || o.status === status)
               .map(publicOffer),
+          },
+          200,
+          origin,
+        );
+      }
+      if (path === "/api/bids") {
+        const ticker = url.searchParams.get("ticker");
+        const status = url.searchParams.get("status") ?? "open";
+        return json(
+          {
+            bids: (state.bids ?? [])
+              .filter((b) => !ticker || b.ticker === ticker)
+              .filter((b) => status === "all" || b.status === status)
+              .map(publicBid),
           },
           200,
           origin,
@@ -411,6 +453,11 @@ export default {
                 (o) => o.sellerAddress === address || o.buyerAddress === address,
               )
               .map(publicOffer),
+            bids: (state.bids ?? [])
+              .filter(
+                (b) => b.buyerAddress === address || b.sellerAddress === address,
+              )
+              .map(publicBid),
             transactions: transactions(state, null, null).filter(
               (r) =>
                 r.address === address ||

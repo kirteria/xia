@@ -65,6 +65,16 @@ export const api = {
     call<R<"cancelOffer">>("/api/actions/cancelOffer", args),
   acceptOffer: (args: P<"acceptOffer">) =>
     call<R<"acceptOffer">>("/api/actions/acceptOffer", args),
+  placeBid: (args: P<"placeBid">) =>
+    call<R<"placeBid">>("/api/actions/placeBid", args),
+  cancelBid: (args: P<"cancelBid">) =>
+    call<R<"cancelBid">>("/api/actions/cancelBid", args),
+  fetchBidOffer: (args: P<"fetchBidOffer">) =>
+    call<R<"fetchBidOffer">>("/api/actions/fetchBidOffer", args),
+  fetchBidCancel: (args: P<"fetchBidCancel">) =>
+    call<R<"fetchBidCancel">>("/api/actions/fetchBidCancel", args),
+  acceptBid: (args: P<"acceptBid">) =>
+    call<R<"acceptBid">>("/api/actions/acceptBid", args),
   sendXch: (args: P<"sendXch">) =>
     call<R<"sendXch">>("/api/actions/sendXch", args),
 };

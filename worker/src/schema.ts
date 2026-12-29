@@ -68,6 +68,32 @@ export const offers = sqliteTable("offers", {
     .$defaultFn(() => new Date()),
 });
 
+export const bids = sqliteTable("bids", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  ticker: text("ticker").notNull(),
+  amount: integer("amount").notNull(),
+  priceMojos: integer("price_mojos").notNull(),
+  buyerAddress: text("buyer_address").notNull(),
+  buyerLabel: text("buyer_label").notNull(),
+  status: text("status", { enum: ["open", "filled", "cancelled"] })
+    .notNull()
+    .default("open"),
+  sellerAddress: text("seller_address"),
+  sellerLabel: text("seller_label"),
+  coinDbId: integer("coin_db_id"),
+  // Bearer bid offer: stored for the accept flow only, never
+  // returned by getState or the public API.
+  offerString: text("offer_string"),
+  cloudOfferId: text("cloud_offer_id"),
+  createdHeight: integer("created_height").notNull(),
+  filledHeight: integer("filled_height"),
+  cancelledHeight: integer("cancelled_height"),
+  statusAt: integer("status_at", { mode: "timestamp_ms" }),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
 export const pricePoints = sqliteTable("price_points", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   ticker: text("ticker").notNull(),

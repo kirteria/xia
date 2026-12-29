@@ -1060,7 +1060,8 @@ function compose(plan: Plan, makerSpends: Any[], cloudSig: string) {
     if (e.cond.opcode === 63 && !puzzleAnn.has(arg) && !allowUnsat.has(arg))
       unsat.push(`${e.label} 63`);
     if (e.cond.opcode === 64 && !coinIds.has(arg)) unsat.push(`${e.label} 64`);
-    if (e.cond.opcode === 65 && !puzzleHashes.has(arg)) unsat.push(`${e.label} 65`);
+    if (e.cond.opcode === 65 && !puzzleHashes.has(arg) && !allowUnsat.has(arg))
+      unsat.push(`${e.label} 65`);
   }
   if (allEvaluated && allItemsEvaluated)
     check("Announcements/concurrent satisfied", unsat.length === 0, unsat.join("; "));
@@ -1752,7 +1753,10 @@ function approveUrlFor(srId: string) {
       : `SignatureRequest_${srId}`;
   return `https://vault.chia.net/signature-requests/${encodeURIComponent(canonical)}`;
 }
-async function pollOffer(auth: CloudAuth, srId: string): Promise<string> {
+async function pollOffer(
+  auth: CloudAuth,
+  srId: string,
+): Promise<{ offerText: string; cloudOfferId: string | null }> {
   const query =
     "query XIA($id: ID!) { signatureRequest(id: $id) { id status " +
     "transaction { id state offer { bech32 offerId } } } }";
@@ -1768,7 +1772,11 @@ async function pollOffer(auth: CloudAuth, srId: string): Promise<string> {
       )
         throw new Error(`Chia Cloud Wallet not accepted HTTP ${res.status}${gqlErr ? `: ${gqlErr}` : ""}`);
       const offer = sr?.transaction?.offer;
-      if (offer?.bech32) return String(offer.bech32).replace(/\s+/g, "");
+      if (offer?.bech32)
+        return {
+          offerText: String(offer.bech32).replace(/\s+/g, ""),
+          cloudOfferId: offer.offerId ? String(offer.offerId) : null,
+        };
       if (["CANCELLED", "REJECTED", "FAILED"].includes(String(sr?.status).toUpperCase()))
         throw new Error(`Cloud signature request ${sr.status}.`);
     } catch (e) {
@@ -1785,6 +1793,7 @@ export type FlowResult = {
   txId: string | null;
   offer: string | null;
   targetCoinId: string | null;
+  cloudOfferId?: string | null;
 };
 
 async function runPlan(
@@ -1833,7 +1842,12 @@ async function runPlan(
     }
   }
   if (!opened) window.open(approveUrl, "_blank");
-  const offerText = await pollOffer(auth, data.signatureRequest.id);
+  const { offerText, cloudOfferId } = await pollOffer(
+    auth,
+    data.signatureRequest.id,
+  );
+  const signedCloudOfferId =
+    cloudOfferId ?? (data.offer?.offerId ? String(data.offer.offerId) : null);
   const decoded = await decodeOffer(offerText);
   const result = compose(plan, decoded.coin_spends, decoded.aggregated_signature);
   if (!result.allOk) {
@@ -1847,6 +1861,7 @@ async function runPlan(
       txId: null,
       offer: encodeOffer(result.bundle),
       targetCoinId: plan.targetCoinId,
+      cloudOfferId: signedCloudOfferId,
     };
   }
   try {
@@ -1865,6 +1880,7 @@ async function runPlan(
     txId: plan.spentCoinId ?? plan.targetCoinId,
     offer: null,
     targetCoinId: plan.targetCoinId,
+    cloudOfferId: signedCloudOfferId,
   };
 }
 
@@ -1936,6 +1952,375 @@ export async function cloudCancel(
     auth, delegatePlan(lot, ctx, 0, ctx.delegatePh as string, 0n), popup,
   );
 }
+// ---------------- Bids: reverse offer ----------------
+// Place Bid is the buyer mirror of Sell: Cloud signs an offer
+// whose maker coin creates a settlement coin for the bid price
+// and whose extraConditions bind the exact purchase (ticker,
+// deploy, lot, price, buyer vault, singleton and delegate owner)
+// plus the offered announcement a listed inscription coin must
+// emit to pay one lot to the buyer delegate. Nothing is pushed;
+// the signed bid waits in the order book. Accept Bid composes
+// seller sell spends + buyer bid spends + listed inscription +
+// settlements into one bundle, exactly like Instant Buy.
+export type BidToken = { tickerId: string; deployId: string; lot: string };
+
+function bidTerms(
+  buyerPh: string,
+  buyerSingletonPh: string,
+  token: BidToken,
+  price: bigint,
+) {
+  const delegate = delegatePuzzleFor(
+    C.hexToBytes(buyerPh),
+    C.hexToBytes(buyerSingletonPh),
+  );
+  const listedPh = inscriptionPuzzle(
+    token.tickerId, BigInt(token.lot), token.deployId, X.SETTLEMENT_HASH,
+  ).puzzleHash;
+  const msg = C.treeHash(
+    C.toSExp([
+      C.utf8Bytes("XIA5BID"), C.hexToBytes(buyerPh),
+      C.hexToBytes(buyerSingletonPh), C.hexToBytes(token.tickerId),
+      C.hexToBytes(token.deployId), BigInt(token.lot), price,
+      C.hexToBytes(delegate.puzzleHash),
+    ]),
+  ) as Uint8Array;
+  const offeredPayment = X.notarizedPayment(
+    C.treeHash(C.toSExp([C.utf8Bytes("XIA5BIDNONCE"), msg])),
+    [{
+      phBytes: C.hexToBytes(delegate.puzzleHash),
+      amount: 1n,
+      memos: [C.hexToBytes(delegate.puzzleHash)],
+    }],
+  );
+  const offeredAnnId = X.announcementId(
+    C.hexToBytes(listedPh), C.hexToBytes(offeredPayment.messageHash),
+  ) as string;
+  return {
+    delegatePh: delegate.puzzleHash as string,
+    listedPh,
+    msgHex: X.hx(msg) as string,
+    offeredPayment,
+    offeredAnnId,
+  };
+}
+
+function bidPlan(ctx: VaultCtx, token: BidToken, price: bigint): Plan {
+  requireSingleton(ctx);
+  if (price <= 0n) throw new Error("Bid price must be above 0.");
+  const terms = bidTerms(ctx.ph, ctx.singletonPh as string, token, price);
+  if (terms.delegatePh !== ctx.delegatePh)
+    throw new Error("Delegate owner mismatch for selected vault.");
+  return {
+    offered: price,
+    ctx,
+    mode: "offer",
+    extraConditions: [
+      { opcode: 60, argHex: terms.msgHex },
+      { opcode: 62, argHex: terms.msgHex },
+      { opcode: 63, argHex: terms.offeredAnnId },
+      { opcode: 65, argHex: terms.listedPh },
+    ],
+    targetCoinId: null,
+    // The listed coin does not exist until a seller accepts, so
+    // its announcement / concurrent-puzzle assertions are the
+    // one part allowed unsatisfied in the waiting bid offer.
+    allowUnsatisfied: [terms.offeredAnnId, terms.listedPh],
+    buildExtra: () => [],
+  };
+}
+
+async function validateBidOffer(
+  offerText: string,
+  buyerPh: string,
+  token: BidToken,
+  price: bigint,
+) {
+  const decoded = await decodeOffer(offerText);
+  const spends: Any[] = decoded.coin_spends;
+  const buyer = buyerPh.toLowerCase();
+  const singletonSpends = spends.filter(
+    (sp) => sp.coin.puzzle_hash.toLowerCase() !== buyer,
+  );
+  if (singletonSpends.length !== 1)
+    throw new Error("Bid offer must carry exactly one singleton spend.");
+  const buyerSingletonPh =
+    singletonSpends[0].coin.puzzle_hash.toLowerCase() as string;
+  const terms = bidTerms(buyer, buyerSingletonPh, token, price);
+  let maker: Any = null;
+  let makerConds: Any[] = [];
+  let reserve = 0n;
+  for (const sp of spends) {
+    if (sp.coin.puzzle_hash.toLowerCase() !== buyer) continue;
+    const conds = XC.makerSpendConditions(sp, 0, buyer).conds as Any[];
+    reserve += conds
+      .filter((c) => c.opcode === 52)
+      .reduce((sum: bigint, c: Any) => sum + (XC.condArgInt(c, 0) || 0n), 0n);
+    const has = (opcode: number, argHex: string) =>
+      conds.some(
+        (c) => c.opcode === opcode && XC.condArgHex(c, 0) === argHex,
+      );
+    const settle = conds.find(
+      (c) =>
+        c.opcode === 51 &&
+        XC.condArgHex(c, 0) === X.SETTLEMENT_HASH &&
+        XC.condArgInt(c, 1) === price,
+    );
+    if (
+      settle &&
+      has(60, terms.msgHex) && has(62, terms.msgHex) &&
+      has(63, terms.offeredAnnId) && has(65, terms.listedPh)
+    ) {
+      maker = sp;
+      makerConds = conds;
+    }
+  }
+  if (!maker)
+    throw new Error(
+      "Bid offer does not match this ticker, lot, price and buyer vault.",
+    );
+  if (reserve <= 0n) throw new Error("Bid offer carries no fee reserve.");
+  if (!/^0x[0-9a-f]{192}$/i.test(decoded.aggregated_signature))
+    throw new Error("Bid offer signature missing.");
+  return {
+    spends,
+    signature: decoded.aggregated_signature as string,
+    makerCoinId: X.coinIdOf(maker.coin) as string,
+    buyerSingletonPh,
+    reserve,
+    ...terms,
+  };
+}
+
+export async function cloudPlaceBid(
+  auth: CloudAuth, ctx: VaultCtx, token: BidToken, price: bigint,
+  popup: Window | null,
+) {
+  await refreshFeeEstimate();
+  return runPlan(auth, bidPlan(ctx, token, price), popup);
+}
+
+// Cancel Bid is Cloud cancelOffer on chain: the offered maker
+// coin is spent back to the vault, so the signed bid can never
+// settle. Off-chain-only cancel is never used here.
+export async function cloudCancelBid(
+  auth: CloudAuth, ctx: VaultCtx, cloudOfferId: string,
+  popup: Window | null,
+): Promise<FlowResult> {
+  await refreshFeeEstimate();
+  if (!ctx.walletId) throw new Error("Vault wallet id missing — reconnect wallet.");
+  if (!cloudOfferId)
+    throw new Error(
+      "This bid has no Cloud offer id stored, so it cannot be cancelled on chain from here.",
+    );
+  const offerId = cloudOfferId.startsWith("Offer_")
+    ? cloudOfferId
+    : `Offer_${cloudOfferId.replace(/^Offer[:_]/, "")}`;
+  const mutation =
+    "mutation XIA($input: CancelOfferInput!) { cancelOffer(input: $input) { " +
+    "signatureRequest { id status } } }";
+  const res = await cloudGraphQL(auth, mutation, {
+    input: {
+      walletId: ctx.walletId,
+      offerId,
+      fee: FEE.toString(),
+      autoSubmit: true,
+    },
+  });
+  const sr = res.json?.data?.cancelOffer?.signatureRequest;
+  if (!sr?.id) {
+    if (popup && !popup.closed) popup.close();
+    throw new Error(
+      `cancelOffer rejected HTTP ${res.status}: ${JSON.stringify(res.json ?? res.text).slice(0, 400)}`,
+    );
+  }
+  const approveUrl = approveUrlFor(sr.id);
+  let opened = false;
+  if (popup && !popup.closed) {
+    try {
+      popup.location.href = approveUrl;
+      popup.focus();
+      opened = true;
+    } catch {
+      /* fallback */
+    }
+  }
+  if (!opened) window.open(approveUrl, "_blank");
+  const query =
+    "query XIA($id: ID!) { signatureRequest(id: $id) { id status " +
+    "transaction { id state } } }";
+  let delay = 3000;
+  for (let i = 0; i < 160; i++) {
+    const poll = await cloudGraphQL(auth, query, { id: sr.id }).catch(() => null);
+    const req = poll?.json?.data?.signatureRequest;
+    const state = String(req?.transaction?.state ?? "").toUpperCase();
+    const status = String(req?.status ?? "").toUpperCase();
+    if (state === "SETTLED")
+      return { height: 0, txId: req?.transaction?.id ?? null, offer: null, targetCoinId: null };
+    if (["INVALID", "CANCELLED", "REJECTED", "FAILED"].includes(state) ||
+        ["CANCELLED", "REJECTED", "FAILED"].includes(status))
+      throw new Error(`Cancel bid ${state || status}.`);
+    await sleep(delay);
+    delay = Math.min(delay * 1.5, 15000);
+  }
+  throw new Error("Cancel bid still not settled — check Vault, then refresh.");
+}
+
+// Accept Bid: validate the waiting bid, sign the seller sell
+// action for the chosen lot (one Vault approval), then compose
+// and push the full settlement bundle locally.
+export async function cloudAcceptBid(
+  auth: CloudAuth, ctx: VaultCtx, lot: Lot, token: BidToken,
+  bidOfferText: string, price: bigint, buyerPh: string,
+  popup: Window | null,
+): Promise<FlowResult> {
+  requireSingleton(ctx);
+  if (buyerPh.toLowerCase() === ctx.ph)
+    throw new Error("You cannot accept your own bid.");
+  if (
+    lot.tickerId !== token.tickerId || lot.deployId !== token.deployId ||
+    lot.lot !== token.lot
+  )
+    throw new Error("That lot does not match this bid.");
+  await refreshFeeEstimate();
+  const bid = await validateBidOffer(bidOfferText, buyerPh, token, price);
+  for (const sp of bid.spends) {
+    const rec = await coinRecord(X.coinIdOf(sp.coin));
+    if (!rec) throw new Error("Bid maker coin not found — bid may be stale.");
+    if (rec.spent)
+      throw new Error("Bid already taken or cancelled — refresh.");
+  }
+  const lotRec = await coinRecord(lot.coinId);
+  if (!lotRec) throw new Error("Lot coin not found — refresh.");
+  if (lotRec.spent) throw new Error("Lot coin already spent — refresh.");
+  const sellPlan = delegatePlan(lot, ctx, 2, X.SETTLEMENT_HASH, price);
+  const sell = await runPlan(auth, sellPlan, popup);
+  if (!sell.offer) throw new Error("Sell signature missing for accept bid.");
+  const sellDecoded = await decodeOffer(sell.offer);
+  const sellSpends: Any[] = sellDecoded.coin_spends;
+  let sellMakerCoinId = "";
+  let sellOffered = 0n;
+  for (const sp of sellSpends) {
+    if (sp.coin.puzzle_hash.toLowerCase() !== ctx.ph) continue;
+    const conds = XC.makerSpendConditions(sp, 0, ctx.ph).conds as Any[];
+    const settle = conds.find(
+      (c) => c.opcode === 51 && XC.condArgHex(c, 0) === X.SETTLEMENT_HASH,
+    );
+    if (settle) {
+      sellMakerCoinId = X.coinIdOf(sp.coin);
+      sellOffered = XC.condArgInt(settle, 1) as bigint;
+    }
+  }
+  if (!sellMakerCoinId) throw new Error("Seller maker coin not in sell offer.");
+  const listedInsc = inscriptionPuzzle(
+    token.tickerId, BigInt(token.lot), token.deployId, X.SETTLEMENT_HASH,
+  );
+  const listedCoin = {
+    parent_coin_info: lot.coinId,
+    puzzle_hash: listedInsc.puzzleHash,
+    amount: 1,
+  };
+  const listedCoinId = X.coinIdOf(listedCoin) as string;
+  const descendant = inscriptionPuzzle(
+    token.tickerId, BigInt(token.lot), token.deployId, bid.delegatePh,
+  );
+  const descendantCoin = {
+    parent_coin_info: listedCoinId,
+    puzzle_hash: descendant.puzzleHash,
+    amount: 1,
+  };
+  const descendantCoinId = X.coinIdOf(descendantCoin) as string;
+  const requested = requestedAnnFor(lot.coinId, price, ctx.ph);
+  const plan: Plan = {
+    offered: sellOffered,
+    ctx,
+    extraConditions: sellPlan.extraConditions,
+    targetCoinId: descendantCoinId,
+    expectedFee: FEE + bid.reserve,
+    aggregateWith: bid.signature,
+    preSpends: bid.spends.map((sp, i) => ({
+      spend: sp,
+      label: `bid maker #${i}`,
+      allowSig: true,
+      vaultPh: buyerPh.toLowerCase(),
+    })),
+    buildExtra: () => {
+      const payCoin = {
+        parent_coin_info: bid.makerCoinId,
+        puzzle_hash: X.SETTLEMENT_HASH,
+        amount: Number(price),
+      };
+      const returnCoin = {
+        parent_coin_info: sellMakerCoinId,
+        puzzle_hash: X.SETTLEMENT_HASH,
+        amount: Number(sellOffered),
+      };
+      const returnPayment = X.notarizedPayment(
+        C.treeHash(
+          C.toSExp([C.utf8Bytes("XIA5SELLRETURN"), C.hexToBytes(lot.coinId)]),
+        ),
+        [{
+          phBytes: ctx.phBytes,
+          amount: sellOffered,
+          memos: [ctx.phBytes],
+        }],
+      );
+      return [
+        {
+          spend: {
+            coin: listedCoin,
+            puzzle_reveal: listedInsc.puzzleReveal,
+            solution: X.hx(
+              C.serialize(
+                C.toSExp([
+                  0, C.parse(C.hexToBytes(`0x${X.SETTLEMENT_HEX}`)),
+                  C.toSExp([bid.offeredPayment.sexp]),
+                ]),
+              ),
+            ) as string,
+          },
+          label: "listed inscription",
+          expectCreates: [
+            { ph: descendant.puzzleHash, amount: 1n, hint: bid.delegatePh },
+          ],
+        },
+        {
+          spend: settlementSpend(payCoin, requested.payment),
+          label: "settlement pay seller",
+          expectCreates: [{ ph: ctx.ph, amount: price, hint: ctx.ph }],
+        },
+        {
+          spend: settlementSpend(returnCoin, returnPayment),
+          label: "settlement return seller offered",
+          expectCreates: [
+            { ph: ctx.ph, amount: sellOffered, hint: ctx.ph },
+          ],
+        },
+      ];
+    },
+  };
+  const result = compose(plan, sellSpends, sellDecoded.aggregated_signature);
+  if (!result.allOk) {
+    const failed = result.checks.filter((c) => !c.ok)
+      .map((c) => `${c.name} ${c.detail}`).join("; ");
+    throw new Error(`Accept bid bundle checks failed, not pushed: ${failed}`);
+  }
+  try {
+    await pushBundle(result.bundle);
+  } catch (e) {
+    if (!/mempool|already/i.test(errText(e))) {
+      const done = await coinRecord(descendantCoinId).catch(() => null);
+      if (!done) throw e;
+    }
+  }
+  const rec = await pollConfirm(descendantCoinId, null);
+  return {
+    height: rec.confirmed_block_index,
+    txId: descendantCoinId,
+    offer: null,
+    targetCoinId: descendantCoinId,
+  };
+}
 export async function cloudSendXch(
   auth: CloudAuth, ctx: VaultCtx, toAddress: string, amountMojos: bigint,
   popup: Window | null,
@@ -1998,7 +2383,7 @@ export async function cloudSendXch(
 // compose a plan against synthetic maker spends whose puzzle is a
 // quoted condition list, proving CLVM/balance/announcement checks.
 export const __sim = {
-  deployPlan, mintPlan, delegatePlan, buyPlan, compose, encodeOffer,
+  deployPlan, mintPlan, delegatePlan, buyPlan, bidPlan, validateBidOffer, compose, encodeOffer,
   decodeOffer, inscriptionPuzzle, registryPuzzle, requestedAnnFor,
   C, X, XC,
 };

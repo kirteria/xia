@@ -570,6 +570,7 @@ async function syncIndexer(db: Db): Promise<IndexerStatus> {
     // indexed from a previous registry so old tokens, lots,
     // offers and events never reappear from D1.
     registryCache = null;
+    await db.delete(schema.bids);
     await db.delete(schema.offers);
     await db.delete(schema.coins);
     await db.delete(schema.tokens);
@@ -1465,6 +1466,25 @@ export const Actions = {
           historyAt: z.string(),
         }),
       ),
+      bids: z.array(
+        z.object({
+          id: z.number(),
+          ticker: z.string(),
+          amount: z.number(),
+          priceXch: z.number(),
+          priceMojos: z.number(),
+          buyerAddress: z.string(),
+          buyerLabel: z.string(),
+          status: z.enum(["open", "filled", "cancelled"]),
+          sellerAddress: z.string().nullable(),
+          sellerLabel: z.string().nullable(),
+          coinDbId: z.number().nullable(),
+          createdHeight: z.number(),
+          filledHeight: z.number().nullable(),
+          cancelledHeight: z.number().nullable(),
+          historyAt: z.string(),
+        }),
+      ),
       events: z.array(
         z.object({
           id: z.number(),
@@ -1492,6 +1512,10 @@ export const Actions = {
         .select()
         .from(schema.offers)
         .orderBy(desc(schema.offers.id));
+      const bidRows = await db
+        .select()
+        .from(schema.bids)
+        .orderBy(desc(schema.bids.id));
       const pointRows = await db
         .select()
         .from(schema.pricePoints)
@@ -1598,6 +1622,25 @@ export const Actions = {
             historyAt: (o.statusAt ?? o.createdAt).toISOString(),
           };
         }),
+        // Bid offer strings and Cloud offer ids stay in D1 only;
+        // the accept flow fetches one bid through its own action.
+        bids: bidRows.map((b) => ({
+          id: b.id,
+          ticker: b.ticker,
+          amount: b.amount,
+          priceXch: b.priceMojos / MOJOS_PER_XCH,
+          priceMojos: b.priceMojos,
+          buyerAddress: b.buyerAddress,
+          buyerLabel: b.buyerLabel,
+          status: b.status,
+          sellerAddress: b.sellerAddress,
+          sellerLabel: b.sellerLabel,
+          coinDbId: b.coinDbId,
+          createdHeight: b.createdHeight,
+          filledHeight: b.filledHeight,
+          cancelledHeight: b.cancelledHeight,
+          historyAt: (b.statusAt ?? b.createdAt).toISOString(),
+        })),
         events: eventRows.map((e) => ({ id: e.id, height: e.height, kind: e.kind, summary: e.summary, detail: e.detail, date: e.createdAt.toISOString() })),
       };
     },
@@ -1895,6 +1938,220 @@ export const Actions = {
       ctx.invalidateQueries();
       return {
         message: `OFFER SETTLED · paid ${xchMsg(offer.priceMojos / MOJOS_PER_XCH)} XCH · ${offer.amount.toLocaleString("en-US")} ${offer.ticker} descendant unspent`,
+        height,
+      };
+    },
+  }),
+
+
+  placeBid: defineAction({
+    description:
+      "Stores a real signed Chia bid offer in the order book after the buyer approved it in Chia Cloud Vault. The bid offer string is never returned by state or the public API.",
+    request: z.object({
+      ticker: z.string().trim().min(2).max(10),
+      amount: z.number().int().positive(),
+      priceMojos: z.number().int().positive().max(10_000_000_000_000_000),
+      buyerAddress: addressField,
+      offerString: z.string().trim().min(20).max(20000),
+      cloudOfferId: z.string().trim().max(200).optional(),
+      height: z.number().int().min(0).optional(),
+    }),
+    response: txResponse.extend({ bidId: z.number() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const ticker = args.ticker.toUpperCase();
+      if (!args.offerString.startsWith("offer1"))
+        throw new Error("Offer string must start with offer1.");
+      const tokenRows = await db
+        .select()
+        .from(schema.tokens)
+        .where(eq(schema.tokens.ticker, ticker))
+        .limit(1);
+      if (!tokenRows[0]) throw new Error("Token not found in the indexer.");
+      if (tokenRows[0].mintLot !== args.amount)
+        throw new Error("Bid amount must be one full lot.");
+      const w = await getWallet(db);
+      const height = args.height ?? w.height;
+      const [bid] = await db
+        .insert(schema.bids)
+        .values({
+          ticker,
+          amount: args.amount,
+          priceMojos: args.priceMojos,
+          buyerAddress: args.buyerAddress,
+          buyerLabel: shortAddress(args.buyerAddress),
+          status: "open",
+          offerString: args.offerString,
+          cloudOfferId: args.cloudOfferId ?? null,
+          createdHeight: height,
+        })
+        .returning();
+      if (!bid) throw new Error("Bid could not be stored.");
+      await logEvent(
+        db,
+        height,
+        "BID",
+        `${args.amount.toLocaleString("en-US")} ${ticker} bid at ${xchMsg(args.priceMojos / MOJOS_PER_XCH)} XCH`,
+        `Buyer ${shortAddress(args.buyerAddress)} · Signed bid offer waits in the order book. Coin stays unspent until a seller accepts.`,
+      );
+      ctx.invalidateQueries();
+      return {
+        message: `BID PLACED · ${args.amount.toLocaleString("en-US")} ${ticker} @ ${xchMsg(args.priceMojos / MOJOS_PER_XCH)} XCH`,
+        height,
+        bidId: bid.id,
+      };
+    },
+  }),
+
+  cancelBid: defineAction({
+    description:
+      "Marks a stored bid cancelled after the buyer cancelled it on chain in Chia Cloud Vault.",
+    request: z.object({
+      bidId: z.number().int().positive(),
+      buyerAddress: addressField,
+      height: z.number().int().min(0).optional(),
+    }),
+    response: txResponse,
+    async handler(ctx, args): Promise<TxResult> {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.bids)
+        .where(eq(schema.bids.id, args.bidId))
+        .limit(1);
+      const bid = rows[0];
+      if (!bid) throw new Error("Bid not found.");
+      if (bid.status !== "open") throw new Error(`Bid is already ${bid.status}.`);
+      if (bid.buyerAddress !== args.buyerAddress)
+        throw new Error("Only the bid maker can cancel this bid.");
+      const w = await getWallet(db);
+      const height = args.height ?? w.height;
+      await db
+        .update(schema.bids)
+        .set({ status: "cancelled", cancelledHeight: height, statusAt: new Date() })
+        .where(eq(schema.bids.id, bid.id));
+      await logEvent(
+        db,
+        height,
+        "CANCEL BID",
+        `${bid.amount.toLocaleString("en-US")} ${bid.ticker} bid cancelled at ${xchMsg(bid.priceMojos / MOJOS_PER_XCH)} XCH`,
+        `Buyer ${bid.buyerLabel} · Bid offer cancelled on chain in Chia Cloud Vault; signed bid can never settle.`,
+      );
+      ctx.invalidateQueries();
+      return {
+        message: `BID CANCELLED · ${bid.amount.toLocaleString("en-US")} ${bid.ticker} @ ${xchMsg(bid.priceMojos / MOJOS_PER_XCH)} XCH`,
+        height,
+      };
+    },
+  }),
+
+  // The seller client needs the one bid offer it is accepting.
+  // It is released only for an open bid to a seller who is not
+  // the maker and who names a genuine indexed unspent lot of the
+  // same ticker; it never appears in state or public API rows.
+  fetchBidOffer: defineAction({
+    description:
+      "Returns one open bid offer to the accepting seller client after checking the named lot in the indexer.",
+    request: z.object({
+      bidId: z.number().int().positive(),
+      coinDbId: z.number().int().positive(),
+      sellerAddress: addressField,
+    }),
+    response: z.object({ offerString: z.string() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.bids)
+        .where(eq(schema.bids.id, args.bidId))
+        .limit(1);
+      const bid = rows[0];
+      if (!bid) throw new Error("Bid not found.");
+      if (bid.status !== "open") throw new Error(`Bid is already ${bid.status}.`);
+      if (bid.buyerAddress === args.sellerAddress)
+        throw new Error("You cannot accept your own bid.");
+      const coin = await loadCoin(db, args.coinDbId);
+      if (coin.ticker !== bid.ticker || coin.amount !== bid.amount)
+        throw new Error("That lot does not match this bid.");
+      if (coin.spentHeight !== null) throw new Error("That coin is already spent.");
+      if (!bid.offerString) throw new Error("Bid offer is missing.");
+      return { offerString: bid.offerString };
+    },
+  }),
+
+
+  fetchBidCancel: defineAction({
+    description:
+      "Returns the Cloud offer id of one open bid to its maker client for on-chain cancelOffer. The id alone cannot cancel anything without the maker wallet approval.",
+    request: z.object({
+      bidId: z.number().int().positive(),
+      buyerAddress: addressField,
+    }),
+    response: z.object({ cloudOfferId: z.string() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.bids)
+        .where(eq(schema.bids.id, args.bidId))
+        .limit(1);
+      const bid = rows[0];
+      if (!bid) throw new Error("Bid not found.");
+      if (bid.status !== "open") throw new Error(`Bid is already ${bid.status}.`);
+      if (bid.buyerAddress !== args.buyerAddress)
+        throw new Error("Only the bid maker can cancel this bid.");
+      if (!bid.cloudOfferId)
+        throw new Error(
+          "This bid has no Cloud offer id stored, so it cannot be cancelled on chain from here.",
+        );
+      return { cloudOfferId: bid.cloudOfferId };
+    },
+  }),
+
+  acceptBid: defineAction({
+    description:
+      "Marks a stored bid filled after the real accept-bid settlement bundle confirmed on chain, then refreshes the indexer.",
+    request: z.object({
+      bidId: z.number().int().positive(),
+      coinDbId: z.number().int().positive(),
+      sellerAddress: addressField,
+      height: z.number().int().min(0).optional(),
+    }),
+    response: txResponse,
+    async handler(ctx, args): Promise<TxResult> {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.bids)
+        .where(eq(schema.bids.id, args.bidId))
+        .limit(1);
+      const bid = rows[0];
+      if (!bid) throw new Error("Bid not found.");
+      const coin = await loadCoin(db, args.coinDbId);
+      if (coin.ticker !== bid.ticker || coin.amount !== bid.amount)
+        throw new Error("That lot does not match this bid.");
+      const w = await getWallet(db);
+      const height = args.height ?? w.height;
+      if (bid.status === "open") {
+        await db
+          .update(schema.bids)
+          .set({
+            status: "filled",
+            sellerAddress: args.sellerAddress,
+            sellerLabel: shortAddress(args.sellerAddress),
+            coinDbId: coin.id,
+            filledHeight: height,
+            statusAt: new Date(),
+          })
+          .where(eq(schema.bids.id, bid.id));
+      }
+      // The settlement itself is the indexer TRADE row; no extra
+      // event here, so Explorer and Activity never duplicate it.
+      indexerCache = null;
+      await syncIndexer(db);
+      ctx.invalidateQueries();
+      return {
+        message: `BID ACCEPTED · received ${xchMsg(bid.priceMojos / MOJOS_PER_XCH)} XCH · ${bid.amount.toLocaleString("en-US")} ${bid.ticker} descendant unspent`,
         height,
       };
     },
