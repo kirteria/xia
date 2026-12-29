@@ -363,23 +363,23 @@ body { background: var(--bg); color: var(--text); overflow: hidden; }
    always fills the screen. */
 .xia-select-token-popup,
 .xia-inspector-popup {
-  width: min(28rem, calc(100vw - 1.5rem));
-  max-width: calc(100vw - 1.5rem);
-  height: min(calc(100dvh - 1.5rem), max(30.8125rem, calc(100dvh - 4rem)));
-  max-height: calc(100dvh - 1.5rem);
+  max-width: 28rem;
+  height: min(30.8125rem, calc(100dvh - 2rem));
+  max-height: calc(100dvh - 2rem);
 }
 .xia-select-token-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-auto-rows: minmax(4.25rem, 1fr);
+  grid-auto-rows: max-content;
   gap: 0.5rem;
 }
-.xia-select-token-list > button { min-height: 4.25rem; height: auto; }
+.xia-select-token-list > button {
+  height: 4.25rem;
+}
 @media (min-width: 768px) {
   .xia-select-token-popup,
   .xia-inspector-popup {
-    width: min(64rem, calc(100vw - 3rem));
-    max-width: calc(100vw - 3rem);
+    max-width: 48rem;
   }
   .xia-select-token-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -391,7 +391,9 @@ body { background: var(--bg); color: var(--text); overflow: hidden; }
    size as Select Token, no blank strip and no partial sixth
    line. Card content is centered, so the extra height reads as
    padding. */
-.xia-select-token-list.xia-select-lot-list > button { min-height: 4.825rem; }
+.xia-select-token-list.xia-select-lot-list > button {
+  height: 4.825rem;
+}
 
 /* Inscription Inspector popup (Explorer Latest Tokens ticker):
    same box size as Select Token above, and that box NEVER
