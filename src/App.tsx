@@ -1238,6 +1238,22 @@ export function App() {
   const [routeAddress, setRouteAddress] = useState<string | null>(
     INITIAL_ROUTE.address,
   );
+  // Public/mock wallet bypass: a /wallet/{address} or
+  // /address/{address} URL shows the read-only public wallet
+  // without Connect. Derive it from the pathname too, so a
+  // direct load (or tapping the Wallet tab while already on
+  // that URL, which clears routeAddress) can never fall back
+  // to the locked screen. Plain /wallet stays locked.
+  const pathnameRoute =
+    typeof window === "undefined"
+      ? INITIAL_ROUTE
+      : parseRoute(window.location.pathname);
+  const publicRouteAddress =
+    routeAddress ??
+    ((view === "wallet" || view === "address") &&
+    (pathnameRoute.view === "wallet" || pathnameRoute.view === "address")
+      ? pathnameRoute.address
+      : null);
   // Header top-right wallet button: Connect Wallet ⇄ Disconnect.
   // The box is locked to one size in both states, so the header
   // never shifts when the label changes. There is no saved wallet
@@ -2248,11 +2264,11 @@ export function App() {
         return slug ? `/explorer/token/${slug}` : "/explorer";
       }
       case "wallet": {
-        const address = routeAddress ?? vaultCtx?.address;
+        const address = publicRouteAddress ?? vaultCtx?.address;
         return address ? `/wallet/${address}` : "/wallet";
       }
       case "address": {
-        return routeAddress ? `/address/${routeAddress}` : "/market";
+        return publicRouteAddress ? `/address/${publicRouteAddress}` : "/market";
       }
       case "activity": {
         const address = routeAddress ?? vaultCtx?.address;
@@ -4084,7 +4100,7 @@ export function App() {
   // Transfer, Burn or Sell. Mock lots only for TEST4 deployer
   // preview when that address currently holds none.
   const renderPublicWallet = () => {
-    const address = routeAddress ?? "";
+    const address = publicRouteAddress ?? "";
     const realLots = data.coins.filter((c) => c.ownerAddress === address && c.spentHeight === null);
     const isMock = address === MOCK_ADDRESS && realLots.length === 0;
     const token = data.tokens[0];
@@ -6921,7 +6937,7 @@ export function App() {
         {view === "deploy" && renderDeploy()}
         {view === "explorer" && renderExplorer()}
         {view === "wallet" &&
-          (routeAddress ? renderPublicWallet() : walletConnected ? renderWallet() : renderLocked("Wallet"))}
+          (publicRouteAddress ? renderPublicWallet() : walletConnected ? renderWallet() : renderLocked("Wallet"))}
         {view === "address" && renderPublicWallet()}
         {view === "activity" &&
           (walletConnected ? renderActivity() : renderLocked("Activity"))}
