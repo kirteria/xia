@@ -5170,10 +5170,10 @@ export function App() {
             shows the original empty state instead: its text
             centered in the middle of the same-size box, button
             still pinned at the bottom, disabled. */}
-        <div className="grid min-h-[23rem] flex-1 gap-3 md:grid-cols-2">
+        <div className="grid shrink-0 gap-3 md:min-h-[23rem] md:flex-1 md:grid-cols-2">
           <Panel
             title="Buy"
-            className="flex h-full min-h-[23rem] flex-col"
+            className="flex min-h-[23rem] flex-col md:h-full"
             bodyClassName="flex min-h-0 flex-1 flex-col"
             right={
               <span className="font-mono text-[11px] text-[#93a5bd]">
@@ -5313,7 +5313,7 @@ export function App() {
 
           <Panel
             title="Sell"
-            className="flex h-full min-h-[23rem] flex-col"
+            className="flex min-h-[23rem] flex-col md:h-full"
             bodyClassName="flex min-h-0 flex-1 flex-col"
             right={
               <span className="font-mono text-[11px] text-[#93a5bd]">
