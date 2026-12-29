@@ -1,44 +1,44 @@
-;; XIA Cloud delegate owner puzzle v5
+;; XIA Cloud delegate owner puzzle 
 ;; Owner puzzle for a Chia Cloud Wallet vault. The inscription coin itself is
 ;; unsigned; this puzzle only emits conditions that can be satisfied inside
 ;; the exact Cloud-approved maker bundle for one action.
 ;;
 ;; Curried: (VAULT_PH SINGLETON_PH SETTLEMENT_PH)
-;;   VAULT_PH      Cloud vault puzzle hash (maker XCH coin puzzle hash)
-;;   SINGLETON_PH  Cloud vault singleton puzzle hash (current lineage coin;
-;;                 puzzle hash is stable while coin id changes each spend)
-;;   SETTLEMENT_PH standard settlement-payments puzzle hash
+;;  VAULT_PH   Cloud vault puzzle hash (maker XCH coin puzzle hash)
+;;  SINGLETON_PH Cloud vault singleton puzzle hash (current lineage coin;
+;;         puzzle hash is stable while coin id changes each spend)
+;;  SETTLEMENT_PH standard settlement-payments puzzle hash
 ;;
 ;; Solution:
-;;   (action inscription_coin_id ticker_id deploy_id lot maker_coin_id
-;;    recipient_ph price seller_ph requested_ann_id)
-;;   action 0 transfer: recipient_ph = new owner ph, price 0,
-;;                      requested_ann_id 0
-;;   action 1 burn:     recipient_ph = VAULT_PH (canonical, no coin created),
-;;                      price 0, requested_ann_id 0
-;;   action 2 sell:     recipient_ph = SETTLEMENT_PH, price > 0,
-;;                      seller_ph = VAULT_PH,
-;;                      requested_ann_id = notarized requested-payment
-;;                      announcement id (see README v5 for exact formula)
-;;   seller_ph is VAULT_PH for every action (canonical; no malleability).
+;;  (action inscription_coin_id ticker_id deploy_id lot maker_coin_id
+;;  recipient_ph price seller_ph requested_ann_id)
+;;  action 0 transfer: recipient_ph = new owner ph, price 0,
+;;           requested_ann_id 0
+;;  action 1 burn:   recipient_ph = VAULT_PH (canonical, no coin created),
+;;           price 0, requested_ann_id 0
+;;  action 2 sell:   recipient_ph = SETTLEMENT_PH, price > 0,
+;;           seller_ph = VAULT_PH,
+;;           requested_ann_id = notarized requested-payment
+;;           announcement id (see README for exact formula)
+;;  seller_ph is VAULT_PH for every action (canonical; no malleability).
 ;;
 ;; action_msg = sha256tree(("XIA5ACTION" VAULT_PH SINGLETON_PH
-;;   inscription_coin_id ticker_id deploy_id lot action recipient_ph
-;;   price seller_ph requested_ann_id))
+;;  inscription_coin_id ticker_id deploy_id lot action recipient_ph
+;;  price seller_ph requested_ann_id))
 ;;
 ;; Emitted common conditions:
-;;   (60 action_msg)
-;;   (61 sha256(maker_coin_id || action_msg))
-;;   (63 sha256(VAULT_PH || action_msg))
-;;   (65 SINGLETON_PH)   ASSERT_CONCURRENT_PUZZLE
-;;   (65 VAULT_PH)       ASSERT_CONCURRENT_PUZZLE
+;;  (60 action_msg)
+;;  (61 sha256(maker_coin_id || action_msg))
+;;  (63 sha256(VAULT_PH || action_msg))
+;;  (65 SINGLETON_PH)  ASSERT_CONCURRENT_PUZZLE
+;;  (65 VAULT_PH)    ASSERT_CONCURRENT_PUZZLE
 ;; Transfer adds (51 recipient_ph 1); sell adds
 ;; (51 SETTLEMENT_PH 1) (63 requested_ann_id); burn adds nothing.
 ;;
 ;; Cloud maker extraConditions must be:
-;;   (60 action_msg) (62 action_msg)
-;;   (61 sha256(inscription_coin_id || action_msg))
-;;   (64 inscription_coin_id)
+;;  (60 action_msg) (62 action_msg)
+;;  (61 sha256(inscription_coin_id || action_msg))
+;;  (64 inscription_coin_id)
 ;; Maker coin creates coin+puzzle announcements of action_msg; inscription
 ;; asserts both, maker asserts inscription announcement + concurrent spend.
 ;; Altering recipient/price/action/coin changes action_msg and breaks the
@@ -49,66 +49,66 @@
 ;; SEND_MESSAGE to that coin; a fake coin at SINGLETON_PH reveals the
 ;; singleton puzzle, whose lineage assertions fail for a non-lineage coin.
 (mod (VAULT_PH SINGLETON_PH SETTLEMENT_PH
-      action inscription_coin_id ticker_id deploy_id lot maker_coin_id
-      recipient_ph price seller_ph requested_ann_id)
-  (include condition_codes.clib)
-  (include sha256tree.clib)
+   action inscription_coin_id ticker_id deploy_id lot maker_coin_id
+   recipient_ph price seller_ph requested_ann_id)
+ (include condition_codes.clib)
+ (include sha256tree.clib)
 
-  (defun action-msg (VAULT_PH SINGLETON_PH inscription_coin_id ticker_id
-                     deploy_id lot action recipient_ph price seller_ph
+ (defun action-msg (VAULT_PH SINGLETON_PH inscription_coin_id ticker_id
+           deploy_id lot action recipient_ph price seller_ph
+           requested_ann_id)
+  (sha256tree (list "XIA5ACTION" VAULT_PH SINGLETON_PH inscription_coin_id
+           ticker_id deploy_id lot action recipient_ph price
+           seller_ph requested_ann_id)))
+
+ (defun common (VAULT_PH SINGLETON_PH maker_coin_id msg)
+  (list (list CREATE_COIN_ANNOUNCEMENT msg)
+     (list ASSERT_COIN_ANNOUNCEMENT (sha256 maker_coin_id msg))
+     (list ASSERT_PUZZLE_ANNOUNCEMENT (sha256 VAULT_PH msg))
+     (list 65 SINGLETON_PH)
+     (list 65 VAULT_PH)))
+
+ (defun check-common (VAULT_PH seller_ph)
+  (if (= seller_ph VAULT_PH) 1 (x)))
+
+ (if (check-common VAULT_PH seller_ph)
+   (if (= action 0)
+     (if (any price requested_ann_id)
+       (x)
+       (c (list CREATE_COIN recipient_ph 1)
+         (common VAULT_PH SINGLETON_PH maker_coin_id
+             (action-msg VAULT_PH SINGLETON_PH inscription_coin_id
+                   ticker_id deploy_id lot action
+                   recipient_ph price seller_ph
+                   requested_ann_id))))
+     (if (= action 1)
+       (if (any price requested_ann_id)
+         (x)
+         (if (= recipient_ph VAULT_PH)
+           (common VAULT_PH SINGLETON_PH maker_coin_id
+               (action-msg VAULT_PH SINGLETON_PH
+                     inscription_coin_id ticker_id
+                     deploy_id lot action recipient_ph
+                     price seller_ph requested_ann_id))
+           (x)))
+       (if (= action 2)
+         (if (= recipient_ph SETTLEMENT_PH)
+           (if (> price 0)
+             (if requested_ann_id
+               (c (list CREATE_COIN SETTLEMENT_PH 1)
+                 (c (list ASSERT_PUZZLE_ANNOUNCEMENT
                      requested_ann_id)
-    (sha256tree (list "XIA5ACTION" VAULT_PH SINGLETON_PH inscription_coin_id
-                      ticker_id deploy_id lot action recipient_ph price
-                      seller_ph requested_ann_id)))
-
-  (defun common (VAULT_PH SINGLETON_PH maker_coin_id msg)
-    (list (list CREATE_COIN_ANNOUNCEMENT msg)
-          (list ASSERT_COIN_ANNOUNCEMENT (sha256 maker_coin_id msg))
-          (list ASSERT_PUZZLE_ANNOUNCEMENT (sha256 VAULT_PH msg))
-          (list 65 SINGLETON_PH)
-          (list 65 VAULT_PH)))
-
-  (defun check-common (VAULT_PH seller_ph)
-    (if (= seller_ph VAULT_PH) 1 (x)))
-
-  (if (check-common VAULT_PH seller_ph)
-      (if (= action 0)
-          (if (any price requested_ann_id)
-              (x)
-              (c (list CREATE_COIN recipient_ph 1)
-                 (common VAULT_PH SINGLETON_PH maker_coin_id
-                         (action-msg VAULT_PH SINGLETON_PH inscription_coin_id
-                                     ticker_id deploy_id lot action
-                                     recipient_ph price seller_ph
-                                     requested_ann_id))))
-          (if (= action 1)
-              (if (any price requested_ann_id)
-                  (x)
-                  (if (= recipient_ph VAULT_PH)
-                      (common VAULT_PH SINGLETON_PH maker_coin_id
-                              (action-msg VAULT_PH SINGLETON_PH
-                                          inscription_coin_id ticker_id
-                                          deploy_id lot action recipient_ph
-                                          price seller_ph requested_ann_id))
-                      (x)))
-              (if (= action 2)
-                  (if (= recipient_ph SETTLEMENT_PH)
-                      (if (> price 0)
-                          (if requested_ann_id
-                              (c (list CREATE_COIN SETTLEMENT_PH 1)
-                                 (c (list ASSERT_PUZZLE_ANNOUNCEMENT
-                                          requested_ann_id)
-                                    (common VAULT_PH SINGLETON_PH
-                                            maker_coin_id
-                                            (action-msg VAULT_PH SINGLETON_PH
-                                                        inscription_coin_id
-                                                        ticker_id deploy_id lot
-                                                        action recipient_ph
-                                                        price seller_ph
-                                                        requested_ann_id))))
-                              (x))
-                          (x))
-                      (x))
-                  (x))))
-      (x))
+                  (common VAULT_PH SINGLETON_PH
+                      maker_coin_id
+                      (action-msg VAULT_PH SINGLETON_PH
+                            inscription_coin_id
+                            ticker_id deploy_id lot
+                            action recipient_ph
+                            price seller_ph
+                            requested_ann_id))))
+               (x))
+             (x))
+           (x))
+         (x))))
+   (x))
 )
