@@ -89,6 +89,10 @@ let chiaPriceCache: {
 } | null = null;
 let feeEstimateCache: { feeMojos: number | null; fetchedAt: number } | null =
   null;
+// Coinset timeout fallback: 0.00001 XCH. Exact Coinset result
+// still wins whenever it answers; this only stands in on failure
+// so Gas never shows "-" and mint/actions never stop on fee.
+const FEE_FALLBACK_MOJOS = 10_000_000;
 const blockRecordCache = new Map<
   number,
   { headerHash: string | null; timestamp: number | null }
@@ -1320,10 +1324,10 @@ export const Actions = {
 
   getFeeEstimate: defineAction({
     description:
-      "Returns the live Chia fee estimate in mojos for a typical inscription bundle from Coinset, or null when the source is unreachable.",
+      "Returns the live Chia fee estimate in mojos for a typical inscription bundle from Coinset, falling back to the last exact result or 0.00001 XCH when Coinset times out.",
     request: z.object({}),
     response: z.object({
-      feeMojos: z.number().nullable(),
+      feeMojos: z.number(),
     }),
     async handler() {
       try {
@@ -1344,12 +1348,12 @@ export const Actions = {
         feeEstimateCache = { feeMojos, fetchedAt: Date.now() };
         return { feeMojos };
       } catch {
-        // Only a previous exact Coinset result may stand in for a
-        // failed fetch. With none yet, report unavailable instead
-        // of inventing a fee.
+        // Previous exact Coinset result first; with none yet, the
+        // 0.00001 XCH fallback so Gas never shows "-" and actions
+        // never stop waiting on a fee estimate.
         if (feeEstimateCache?.feeMojos != null)
           return { feeMojos: feeEstimateCache.feeMojos };
-        return { feeMojos: null };
+        return { feeMojos: FEE_FALLBACK_MOJOS };
       }
     },
   }),

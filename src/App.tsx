@@ -244,9 +244,11 @@ const fmtXchTrimUi = (mojos: number) =>
 const fmtMintPrice = (mojos: number) =>
   mojos === 0 ? "Free" : `${fmtXchTrimUi(mojos)} XCH`;
 // Footer gas is the exact Coinset estimate: no floor and no
-// rounding to 4 decimals. A dash means no estimate has loaded.
+// rounding to 4 decimals. Before it loads (or on Coinset
+// timeout) it shows the 0.00001 XCH fallback, never a dash.
+const GAS_FALLBACK_MOJOS = 10_000_000;
 const fmtGas = (mojos: number | null | undefined) =>
-  mojos == null ? "—" : fmtXchTrimUi(mojos);
+  fmtXchTrimUi(mojos ?? GAS_FALLBACK_MOJOS);
 const trunc = (s: string, head = 14) =>
   s.length > head + 7 ? `${s.slice(0, head)}…${s.slice(-6)}` : s;
 // Buyer and seller always show their short xch address,

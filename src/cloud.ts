@@ -32,9 +32,11 @@ const API_URL =
 const COINSET =
   ((import.meta.env.VITE_COINSET_API as string | undefined) ?? "").replace(/\/?$/, "/");
 // Exact Coinset estimate from /api/fee, with no floor. Zero is a
-// valid Coinset result; feeEstimateKnown separates it from the
-// initial state before any estimate has loaded.
-export let FEE = 0n;
+// valid Coinset result. Before any estimate loads — or if /api/fee
+// itself is unreachable — the fee is the 0.00001 XCH fallback so
+// mint/actions never stop on a missing estimate.
+export const FEE_FALLBACK_MOJOS = 10_000_000;
+export let FEE = BigInt(FEE_FALLBACK_MOJOS);
 let feeEstimateKnown = false;
 export function setFeeMojos(mojos: number | bigint | null | undefined) {
   if (mojos == null) return FEE;
@@ -48,9 +50,8 @@ export async function refreshFeeEstimate() {
   try {
     const res = await fetch("/api/fee", { headers: { accept: "application/json" } });
     if (res.ok) setFeeMojos((await res.json())?.feeMojos);
-  } catch { /* keep the last exact estimate, if one exists */ }
-  if (!feeEstimateKnown)
-    throw new Error("Coinset fee estimate unavailable — retry in a moment.");
+  } catch { /* keep last exact estimate, else 0.00001 XCH fallback */ }
+  if (!feeEstimateKnown) FEE = BigInt(FEE_FALLBACK_MOJOS);
   return FEE;
 }
 const REG_MOD_HASH =
