@@ -342,7 +342,7 @@ export default {
       // Frontend endpoints (D1 cache, stale-while-revalidate)
       if (path === "/api/state") return json(await cachedState(env,ctx),200,origin);
       if (path === "/api/price") return json(await cachedAction(env,ctx,"price","getChiaPrice",{},60000,(v:any)=>typeof v?.usd==="number"&&v.usd>0),200,origin);
-      if (path === "/api/fee") return json(await cachedAction(env,ctx,"fee","getFeeEstimate",{},15000,(v:any)=>typeof v?.feeMojos==="number"&&v.feeMojos>0),200,origin);
+      if (path === "/api/fee") return json(await runAction(env,"getFeeEstimate",{}),200,origin);
       if (path === "/api/block-records" && request.method === "POST") {
         const args:any=await request.json(); const key="blocks:"+(args.heights||[]).join(",");
         return json(await runAction(env,"getBlockRecords",args),200,origin);
@@ -489,6 +489,6 @@ export default {
     }
   },
   async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
-    ctx.waitUntil((async()=>{await env.DB.prepare("DELETE FROM webhook_events WHERE received_at<?").bind(Date.now()-7*86400000).run().catch(()=>{});await refreshPeak(env);await refreshState(env);await cachedAction(env,undefined,"price","getChiaPrice",{},0,(v:any)=>typeof v?.usd==="number"&&v.usd>0);await cachedAction(env,undefined,"fee","getFeeEstimate",{},0,(v:any)=>typeof v?.feeMojos==="number"&&v.feeMojos>0);})().catch(()=>{}));
+    ctx.waitUntil((async()=>{await env.DB.prepare("DELETE FROM webhook_events WHERE received_at<?").bind(Date.now()-7*86400000).run().catch(()=>{});await refreshPeak(env);await refreshState(env);await cachedAction(env,undefined,"price","getChiaPrice",{},0,(v:any)=>typeof v?.usd==="number"&&v.usd>0);await runAction(env,"getFeeEstimate",{});})().catch(()=>{}));
   },
 };

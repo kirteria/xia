@@ -223,10 +223,6 @@ const mintValueXch = (mintPriceMojos: number, quantity = 1) =>
   mintPriceMojos > 0
     ? (mintPriceMojos * quantity) / MOJOS_PER_XCH
     : null;
-// Footer gas: fee estimate in XCH to 4 decimals (Gas 0.0001 XCH),
-// a dash until the estimate loads or if the source is unreachable.
-const fmtGas = (mojos: number | null | undefined) =>
-  mojos == null ? "—" : fmtPrice(Math.max(mojos, 100000000) / MOJOS_PER_XCH);
 // Full mojo precision: 1 XCH = 1,000,000,000,000 mojos, so balances
 // always show 12 decimal places and 1 mojo reads 0.000000000001.
 // Integer math only, so the last mojo digit is never rounded away.
@@ -247,6 +243,10 @@ const fmtXchTrimUi = (mojos: number) =>
     : fmtXchTrim(mojos);
 const fmtMintPrice = (mojos: number) =>
   mojos === 0 ? "Free" : `${fmtXchTrimUi(mojos)} XCH`;
+// Footer gas is the exact Coinset estimate: no floor and no
+// rounding to 4 decimals. A dash means no estimate has loaded.
+const fmtGas = (mojos: number | null | undefined) =>
+  mojos == null ? "—" : fmtXchTrimUi(mojos);
 const trunc = (s: string, head = 14) =>
   s.length > head + 7 ? `${s.slice(0, head)}…${s.slice(-6)}` : s;
 // Buyer and seller always show their short xch address,

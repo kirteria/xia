@@ -1326,9 +1326,6 @@ export const Actions = {
       feeMojos: z.number().nullable(),
     }),
     async handler() {
-      if (feeEstimateCache?.feeMojos != null && Date.now() - feeEstimateCache.fetchedAt < 15_000) {
-        return { feeMojos: feeEstimateCache.feeMojos };
-      }
       try {
         const res = await fetch(`${COINSET_API}/get_fee_estimate`, {
           method: "POST",
@@ -1340,16 +1337,19 @@ export const Actions = {
         const json = (await res.json()) as { estimates?: unknown };
         const first = Array.isArray(json.estimates) ? json.estimates[0] : null;
         const raw = typeof first === "number" ? first : typeof first === "string" ? Number(first) : NaN;
-        if (!Number.isFinite(raw) || raw <= 0) throw new Error("Coinset fee estimate missing");
-        const feeMojos = Math.max(Math.ceil(raw), 100_000_000);
+        if (!Number.isFinite(raw) || raw < 0) throw new Error("Coinset fee estimate missing");
+        // Exact Coinset result, no floor. Coinset returns integer
+        // mojos; ceil only guards a fractional response.
+        const feeMojos = Math.ceil(raw);
         feeEstimateCache = { feeMojos, fetchedAt: Date.now() };
         return { feeMojos };
       } catch {
-        // Last-good, else the 0.0001 XCH floor every tx already
-        // pays. Never null: null cached in D1 showed Gas -.
+        // Only a previous exact Coinset result may stand in for a
+        // failed fetch. With none yet, report unavailable instead
+        // of inventing a fee.
         if (feeEstimateCache?.feeMojos != null)
           return { feeMojos: feeEstimateCache.feeMojos };
-        return { feeMojos: 100_000_000 };
+        return { feeMojos: null };
       }
     },
   }),

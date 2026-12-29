@@ -31,19 +31,26 @@ const API_URL =
   (import.meta.env.VITE_CHIA_CLOUD_API as string | undefined) ?? "";
 const COINSET =
   ((import.meta.env.VITE_COINSET_API as string | undefined) ?? "").replace(/\/?$/, "/");
-export const FEE_FLOOR = 100000000n; // 0.0001 XCH minimum
-export let FEE = FEE_FLOOR;
+// Exact Coinset estimate from /api/fee, with no floor. Zero is a
+// valid Coinset result; feeEstimateKnown separates it from the
+// initial state before any estimate has loaded.
+export let FEE = 0n;
+let feeEstimateKnown = false;
 export function setFeeMojos(mojos: number | bigint | null | undefined) {
   if (mojos == null) return FEE;
-  const v = BigInt(Math.ceil(Number(mojos)));
-  if (v > 0n) FEE = v > FEE_FLOOR ? v : FEE_FLOOR;
+  const n = Number(mojos);
+  if (!Number.isFinite(n) || n < 0) return FEE;
+  FEE = BigInt(Math.ceil(n));
+  feeEstimateKnown = true;
   return FEE;
 }
 export async function refreshFeeEstimate() {
   try {
     const res = await fetch("/api/fee", { headers: { accept: "application/json" } });
     if (res.ok) setFeeMojos((await res.json())?.feeMojos);
-  } catch { /* keep last estimate / floor */ }
+  } catch { /* keep the last exact estimate, if one exists */ }
+  if (!feeEstimateKnown)
+    throw new Error("Coinset fee estimate unavailable — retry in a moment.");
   return FEE;
 }
 const REG_MOD_HASH =
@@ -872,6 +879,7 @@ type Plan = {
   targetCoinId: string | null;
   spentCoinId?: string | null;
   allowUnsatisfied?: string[];
+  fee?: bigint;
   expectedFee?: bigint;
   preSpends?: ExtraItem[];
   aggregateWith?: string;
@@ -921,7 +929,7 @@ function compose(plan: Plan, makerSpends: Any[], cloudSig: string) {
         makerSpends[c.spendIndex].coin.puzzle_hash.toLowerCase() === ctx.ph,
     )
     .reduce((s: bigint, c: Any) => s + (XC.condArgInt(c, 0) || 0n), 0n);
-  check("Maker RESERVE_FEE", reserveFee === FEE, String(reserveFee));
+  check("Maker RESERVE_FEE", reserveFee === (plan.fee ?? FEE), String(reserveFee));
   const allEvaluated = perSpend.every((p: Any) => p.source === "CLVM evaluated");
   const recv = makerConds.filter((c) => c.opcode === 67).length;
   const send = makerConds.filter((c) => c.opcode === 66).length;
@@ -1066,7 +1074,7 @@ function compose(plan: Plan, makerSpends: Any[], cloudSig: string) {
   if (allEvaluated && allItemsEvaluated)
     check("Announcements/concurrent satisfied", unsat.length === 0, unsat.join("; "));
   const fee = inputs - outputs;
-  const expectedFee = plan.expectedFee ?? FEE;
+  const expectedFee = plan.expectedFee ?? plan.fee ?? FEE;
   check(
     `Bundle balance fee = ${expectedFee}`,
     unknown.length === 0 && fee === expectedFee,
@@ -1807,11 +1815,15 @@ async function runPlan(
       "Selected vault address is not the default address — spending needs Cloud VAULT_MULTI_ADDRESS. Use a separate vault wallet (default address).",
     );
   if (!ctx.walletId) throw new Error("Vault wallet id missing — reconnect wallet.");
+  // Snapshot the exact estimate being signed. The footer may load
+  // a newer estimate while approval is open; compose must check
+  // this plan against the fee in its signed offer, not that one.
+  plan.fee = FEE;
   const input: Any = {
     walletId: ctx.walletId,
     offered: [{ amount: plan.offered.toString() }],
     requested: [],
-    fee: FEE.toString(),
+    fee: plan.fee.toString(),
     autoSubmit: false,
     splitInputCoins: false,
   };
@@ -2079,7 +2091,7 @@ async function validateBidOffer(
     throw new Error(
       "Bid offer does not match this ticker, lot, price and buyer vault.",
     );
-  if (reserve <= 0n) throw new Error("Bid offer carries no fee reserve.");
+  if (reserve < 0n) throw new Error("Bid offer carries an invalid fee reserve.");
   if (!/^0x[0-9a-f]{192}$/i.test(decoded.aggregated_signature))
     throw new Error("Bid offer signature missing.");
   return {
