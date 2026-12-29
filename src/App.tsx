@@ -3868,6 +3868,146 @@ export function App() {
     </div>
   );
 
+  // Pending Mint/Deploy in Wallet (Master): while the pending
+  // row sits in the mempool, Wallet already shows the card —
+  // Mint lot(s) in Owned, deployed token in Deployed — whole
+  // card blinking slowly and unclickable (inert, buttons
+  // disabled). On Success the pending row is removed after the
+  // state refresh, so the real card appears full in its place.
+  // A deploy whose token is already indexed shows only the
+  // real card, never a pending duplicate beside it.
+  const pendingMintRows = pendingTxs.filter(
+    (row) =>
+      row.kind === "mint" &&
+      row.status === "Pending" &&
+      row.fullAddress === data.wallet.address &&
+      (!lotQuery || row.ticker.toLowerCase().includes(lotQuery)),
+  );
+  const pendingDeployRows = (address: string) =>
+    pendingTxs.filter(
+      (row) =>
+        row.kind === "deploy" &&
+        row.status === "Pending" &&
+        row.fullAddress === address &&
+        !data.tokens.some(
+          (t) => t.ticker === row.ticker && t.deployerAddress === address,
+        ) &&
+        (!lotQuery || row.ticker.toLowerCase().includes(lotQuery)),
+    );
+  const renderPendingMintCards = () =>
+    pendingMintRows.flatMap((row) => {
+      const token = data.tokens.find((t) => t.ticker === row.ticker);
+      const lot = token?.mintLot ?? row.amount;
+      const quantity =
+        lot > 0 ? Math.max(1, Math.round(row.amount / lot)) : 1;
+      return Array.from({ length: quantity }, (_, i) => (
+        <div
+          key={`${row.id}-${i}`}
+          inert
+          aria-disabled="true"
+          aria-label={`${row.ticker} mint pending`}
+          className="xia-dot-blink pointer-events-none flex h-[160px] select-none flex-col border border-[#2b3d5a] bg-[#101c2d]"
+        >
+          <div className="flex items-baseline justify-between gap-2 px-3 py-2.5">
+            <span className="font-mono text-base font-bold leading-none text-[#d9e96f]">
+              {row.ticker}
+            </span>
+            <span className="min-w-0 truncate text-right font-mono text-base font-bold leading-none text-[#e8eef5]">
+              {fmtInt(lot)}
+            </span>
+          </div>
+          <div className="flex flex-1 items-center px-3">
+            <div className="w-full space-y-3">
+              <div className="flex w-full items-baseline justify-between gap-2 whitespace-nowrap font-mono text-xs font-bold leading-tight">
+                <span className="text-[#e8eef5]">
+                  Coin ID{" "}
+                  <span className="font-normal text-[#93a5bd]">—</span>
+                </span>
+                <span className="text-[#e8eef5]">
+                  Block{" "}
+                  <span className="font-normal text-[#93a5bd]">Pending</span>
+                </span>
+              </div>
+              <div className="flex w-full items-baseline justify-between gap-2 whitespace-nowrap font-mono text-xs font-bold leading-tight">
+                <span className="text-[#e8eef5]">
+                  Floor Price{" "}
+                  <span className="font-normal text-[#93a5bd]">
+                    {token?.floorXch == null
+                      ? "—"
+                      : `${fmtPrice(token.floorXch)} XCH`}
+                  </span>
+                </span>
+                <span className="text-[#d9e96f]">Pending</span>
+              </div>
+            </div>
+          </div>
+          <div className="grid grid-cols-3 gap-2 px-2.5 pb-2.5 pt-1">
+            {["Transfer", "Trade", "Burn"].map((label) => (
+              <button
+                key={label}
+                type="button"
+                disabled
+                className="h-10 min-w-0 truncate border border-[#3a4f6e] bg-transparent px-1 py-2 font-mono text-sm font-bold text-[#93a5bd]"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      ));
+    });
+  const renderPendingDeployCards = (address: string) =>
+    pendingDeployRows(address).map((row) => (
+      <div
+        key={row.id}
+        inert
+        aria-disabled="true"
+        aria-label={`${row.ticker} deploy pending`}
+        className="xia-dot-blink pointer-events-none flex h-[160px] select-none flex-col border border-[#2b3d5a] bg-[#101c2d]"
+      >
+        <div className="flex items-baseline justify-between gap-2 px-3 py-2.5">
+          <span className="font-mono text-base font-bold leading-none text-[#d9e96f]">
+            {row.ticker}
+          </span>
+        </div>
+        <div className="flex flex-1 items-center px-3">
+          <div className="w-full space-y-3">
+            <div className="flex w-full items-baseline justify-between gap-2 whitespace-nowrap font-mono text-xs font-bold leading-tight">
+              <span className="text-[#e8eef5]">
+                Coin ID{" "}
+                <span className="font-normal text-[#93a5bd]">—</span>
+              </span>
+              <span className="text-[#e8eef5]">
+                Block{" "}
+                <span className="font-normal text-[#93a5bd]">Pending</span>
+              </span>
+            </div>
+            <div className="flex w-full items-baseline justify-between gap-2 whitespace-nowrap font-mono text-xs font-bold leading-tight">
+              <span className="text-[#e8eef5]">
+                Minted{" "}
+                <span className="font-normal text-[#93a5bd]">
+                  0/{fmtInt(row.amount)}
+                </span>
+              </span>
+              <span className="text-[#d9e96f]">Pending</span>
+            </div>
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-2 px-2.5 pb-2.5 pt-1">
+          {["Explorer", "Mint"].map((label) => (
+            <button
+              key={label}
+              type="button"
+              disabled
+              className="h-10 min-w-0 truncate border border-[#3a4f6e] bg-transparent px-1 py-2 font-mono text-sm font-bold text-[#93a5bd]"
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+    ));
+
   const renderDeployedTokens = (address: string) => {
     const deployed = data.tokens.filter((t) => t.deployerAddress === address);
     const filtered = lotQuery
@@ -3879,13 +4019,13 @@ export function App() {
             String(t.createdHeight).includes(lotQuery.replace(/,/g, "")),
         )
       : deployed;
-    if (deployed.length === 0)
+    if (deployed.length === 0 && pendingDeployRows(address).length === 0)
       return (
         <div className="xia-empty-state min-h-[20rem] px-2 font-mono text-sm text-[#93a5bd] lg:min-h-0">
           <p>No deployed tokens.</p>
         </div>
       );
-    if (filtered.length === 0)
+    if (filtered.length === 0 && pendingDeployRows(address).length === 0)
       return (
         <div className="xia-empty-state min-h-[20rem] px-2 lg:min-h-0">
           <p className="text-center font-mono text-sm text-[#93a5bd]">
@@ -3895,6 +4035,7 @@ export function App() {
       );
     return (
       <div className="grid min-h-[20rem] flex-1 content-start gap-2 overflow-y-auto pr-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 min-[2200px]:grid-cols-5 lg:min-h-0">
+        {renderPendingDeployCards(address)}
         {filtered.map((token) => (
           <div
             key={token.id}
@@ -4119,7 +4260,7 @@ export function App() {
         {renderLotTabs()}
         {walletLotTab === "deployed" ? (
           renderDeployedTokens(data.wallet.address)
-        ) : walletLots.length === 0 ? (
+        ) : walletLots.length === 0 && pendingMintRows.length === 0 ? (
           // Empty state fills the whole Inscription Lots box
           // (full remaining screen height, same size as the lot
           // grid) with its text centered — never a small line
@@ -4127,7 +4268,7 @@ export function App() {
           <div className="xia-empty-state min-h-[20rem] px-2 font-mono text-sm text-[#93a5bd] lg:min-h-0">
             <p>No inscription lots.</p>
           </div>
-        ) : filteredLots.length === 0 ? (
+        ) : filteredLots.length === 0 && pendingMintRows.length === 0 ? (
           <div className="xia-empty-state min-h-[20rem] px-2 lg:min-h-0">
             <p className="text-center font-mono text-sm text-[#93a5bd]">
               No inscription lots match this search.
@@ -4135,6 +4276,7 @@ export function App() {
           </div>
         ) : (
           <div className="grid min-h-[20rem] flex-1 content-start gap-2 overflow-y-auto pr-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 min-[2200px]:grid-cols-5 lg:min-h-0">
+            {renderPendingMintCards()}
             {filteredLots.map((coin) => {
               const listedOffer = openOffers.find((o) => o.coinDbId === coin.id);
               const listed = listedOffer !== undefined;
