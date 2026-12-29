@@ -86,7 +86,7 @@ async function loadCoin(db: Db, coinDbId: number) {
   return coin;
 }
 
-// Live Chia price / fee / block-record caches (CoinGecko + Coinset).
+// Live Chia price / fee / block-record caches (price API + Coinset).
 let chiaPriceCache: {
   usd: number | null;
   change24h: number | null;
@@ -356,6 +356,12 @@ const labelOfPh = (ph: string | null): string => shortAddress(addressOfPh(ph));
 let REGISTRY_LAUNCHER_ID = "";
 let COINSET_API = "";
 export function setCoinsetApi(v:string){COINSET_API=(v||"").replace(/\/$/,"");}
+let CHIA_PRICE_API_URL = "";
+let CHIA_PRICE_FALLBACK_API_URL = "";
+export function setChiaPriceApi(primary: string | undefined, fallback: string | undefined) {
+  CHIA_PRICE_API_URL = (primary || "").trim();
+  CHIA_PRICE_FALLBACK_API_URL = (fallback || "").trim();
+}
 export function setRegistryLauncherId(id: string | undefined) {
   const v = (id ?? "").trim().toLowerCase();
   if (!/^0x[0-9a-f]{64}$/.test(v))
@@ -1194,41 +1200,64 @@ export const Actions = {
       updatedAt: z.string().nullable(),
     }),
     async handler() {
-      if (chiaPriceCache && Date.now() - chiaPriceCache.fetchedAt < 60_000) {
+      if (chiaPriceCache?.usd !== null && chiaPriceCache && Date.now() - chiaPriceCache.fetchedAt < 60_000) {
         const { usd, change24h, updatedAt } = chiaPriceCache;
         return { usd, change24h, updatedAt };
       }
-      try {
-        const res = await fetch(
-          "https://api.coingecko.com/api/v3/simple/price?ids=chia&vs_currencies=usd&include_24hr_change=true&include_last_updated_at=true",
-          { signal: AbortSignal.timeout(10_000) },
-        );
-        if (!res.ok) throw new Error(`CoinGecko ${res.status}`);
-        const json = (await res.json()) as {
-          chia?: {
-            usd?: number;
-            usd_24h_change?: number;
-            last_updated_at?: number;
+      const parsePrice = (json: any) => {
+        // CoinGecko shape.
+        if (typeof json?.chia?.usd === "number") {
+          return {
+            usd: json.chia.usd,
+            change24h: typeof json.chia.usd_24h_change === "number" ? json.chia.usd_24h_change : null,
+            updatedAt: typeof json.chia.last_updated_at === "number" ? new Date(json.chia.last_updated_at * 1000).toISOString() : new Date().toISOString(),
           };
-        };
-        const usd = typeof json.chia?.usd === "number" ? json.chia.usd : null;
-        const change24h =
-          typeof json.chia?.usd_24h_change === "number"
-            ? json.chia.usd_24h_change
-            : null;
-        const updatedAt =
-          typeof json.chia?.last_updated_at === "number"
-            ? new Date(json.chia.last_updated_at * 1000).toISOString()
-            : null;
-        chiaPriceCache = { usd, change24h, updatedAt, fetchedAt: Date.now() };
-        return { usd, change24h, updatedAt };
-      } catch {
-        if (chiaPriceCache) {
-          const { usd, change24h, updatedAt } = chiaPriceCache;
-          return { usd, change24h, updatedAt };
         }
-        return { usd: null, change24h: null, updatedAt: null };
+        // Gate.io ticker shape (array, USDT pair).
+        const row = Array.isArray(json) ? json[0] : null;
+        const last = Number(row?.last);
+        if (Number.isFinite(last) && last > 0) {
+          const change = Number(row?.change_percentage);
+          return {
+            usd: last,
+            change24h: Number.isFinite(change) ? change : null,
+            updatedAt: new Date().toISOString(),
+          };
+        }
+        // OKX ticker shape.
+        const okx = json?.data?.[0];
+        const okxLast = Number(okx?.last);
+        if (Number.isFinite(okxLast) && okxLast > 0) {
+          const open = Number(okx?.open24h);
+          return {
+            usd: okxLast,
+            change24h: Number.isFinite(open) && open > 0 ? ((okxLast - open) / open) * 100 : null,
+            updatedAt: new Date().toISOString(),
+          };
+        }
+        return null;
+      };
+      for (const url of [CHIA_PRICE_API_URL, CHIA_PRICE_FALLBACK_API_URL]) {
+        if (!url) continue;
+        try {
+          const res = await fetch(url, {
+            signal: AbortSignal.timeout(10_000),
+            headers: { accept: "application/json" },
+          });
+          if (!res.ok) continue;
+          const parsed = parsePrice(await res.json().catch(() => null));
+          if (!parsed) continue;
+          chiaPriceCache = { ...parsed, fetchedAt: Date.now() };
+          return parsed;
+        } catch {
+          // Try the fallback price source.
+        }
       }
+      if (chiaPriceCache?.usd !== null && chiaPriceCache) {
+        const { usd, change24h, updatedAt } = chiaPriceCache;
+        return { usd, change24h, updatedAt };
+      }
+      return { usd: null, change24h: null, updatedAt: null };
     },
   }),
 

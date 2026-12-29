@@ -1221,12 +1221,23 @@ export function App() {
       return;
     }
     if (!oauthClientId()) return;
+    const popup = window.open(
+      "about:blank",
+      "xia-chia-cloud-oauth",
+      "popup,width=520,height=760",
+    );
+    if (!popup) {
+      setError("Allow popups for XIA, then tap Connect Wallet again.");
+      return;
+    }
     setConnectBusy(true);
     void startOAuth()
       .then((url) => {
-        window.location.href = url;
+        popup.location.href = url;
+        popup.focus();
       })
       .catch((e: unknown) => {
+        popup.close();
         setConnectBusy(false);
         setError(e instanceof Error ? e.message : String(e));
       });
@@ -1240,16 +1251,40 @@ export function App() {
     } catch {
       /* ignore */
     }
+    const onOAuthMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      const data = event.data as { type?: string; auth?: CloudAuth; error?: string };
+      if (data?.type !== "xia-oauth") return;
+      setConnectBusy(false);
+      if (data.auth) void connectWithAuth(data.auth).catch(() => undefined);
+      else if (data.error) setError(data.error);
+    };
+    window.addEventListener("message", onOAuthMessage);
     void finishOAuthFromUrl()
       .then((auth) => {
+        if (auth && window.opener && !window.opener.closed) {
+          window.opener.postMessage({ type: "xia-oauth", auth }, window.location.origin);
+          window.close();
+          return undefined;
+        }
         if (auth) return connectWithAuth(auth);
         const stored = oauthClientId() ? storedOAuth() : null;
         if (stored) return connectWithAuth(stored);
         return undefined;
       })
-      .catch((e: unknown) =>
-        setError(e instanceof Error ? e.message : String(e)),
-      );
+      .catch((e: unknown) => {
+        const message = e instanceof Error ? e.message : String(e);
+        if (window.opener && !window.opener.closed) {
+          window.opener.postMessage(
+            { type: "xia-oauth", error: message },
+            window.location.origin,
+          );
+          window.close();
+          return;
+        }
+        setError(message);
+      });
+    return () => window.removeEventListener("message", onOAuthMessage);
     // Once on load.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

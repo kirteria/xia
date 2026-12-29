@@ -312,7 +312,7 @@ export function storedOAuth(): CloudAuth | null {
 export function clearStoredOAuth(): void {
   try {
     window.sessionStorage.removeItem(OAUTH_TOKENS_KEY);
-    window.sessionStorage.removeItem(OAUTH_PKCE_KEY);
+    window.localStorage.removeItem(OAUTH_PKCE_KEY);
   } catch {
     /* ignore */
   }
@@ -421,7 +421,7 @@ async function cloudGraphQL(
 }
 
 // Connect: build the authorize URL (PKCE S256 + state kept in
-// sessionStorage for the callback) and go straight there — no
+// localStorage for the popup callback) and open it in a popup — no
 // wallet-select popup, no key form.
 export async function startOAuth(): Promise<string> {
   const clientId = oauthClientId();
@@ -435,7 +435,7 @@ export async function startOAuth(): Promise<string> {
   const state = b64url(crypto.getRandomValues(new Uint8Array(24)));
   const redirectUri = oauthRedirectUri();
   try {
-    window.sessionStorage.setItem(
+    window.localStorage.setItem(
       OAUTH_PKCE_KEY,
       JSON.stringify({
         verifier,
@@ -469,13 +469,13 @@ export async function finishOAuthFromUrl(): Promise<CloudAuth | null> {
   if (!onCallback && !code && !error) return null;
   let saved: Any = null;
   try {
-    saved = JSON.parse(window.sessionStorage.getItem(OAUTH_PKCE_KEY) ?? "null");
+    saved = JSON.parse(window.localStorage.getItem(OAUTH_PKCE_KEY) ?? "null");
   } catch {
     saved = null;
   }
   const restorePath = () => {
     try {
-      window.sessionStorage.removeItem(OAUTH_PKCE_KEY);
+      window.localStorage.removeItem(OAUTH_PKCE_KEY);
     } catch {
       /* ignore */
     }
