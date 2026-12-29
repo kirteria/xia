@@ -24,10 +24,6 @@ Rules live in Chia puzzles, not in a server database.
 - Web: https://usexia.pages.dev
 - Wallet: Chia Cloud Wallet OAuth
 
-## Routes
-
-`/market` `/market/{ticker}-{coinId}` `/trade` `/trade/select/{ticker}-{coinId}` `/trade/token/{ticker}-{coinId}` `/trade/history/{ticker}-{coinId}?type=buy&status=success&date=2026-12-29` `/deploy` `/mint` `/mint/token/{ticker}-{coinId}` `/explorer` `/explorer/block/{block}` `/explorer/transactions/{ticker}-{coinId}?type=buy&status=success&date=2026-12-29` `/explorer/tokens/{ticker}-{coinId}` `/explorer/inspect/{ticker}-{coinId}?block={block}&status=success` `/wallet` `/wallet/user/{address}` `/wallet/user/{address}?{ticker}-{coinId}&action=transfer` `/activity` `/activity/user/all-{address}` `/activity/user/trade-{address}` `/activity/user/all-{address}?type=buy&{ticker}-{coinId}&status=success&date=2026-12-29` `/docs` `/oauth/callback`
-
 ## API
 
 Base URL: `https://usexia.pages.dev/api`
@@ -81,25 +77,6 @@ GET /fee
   Fee carries `feeMojos` and `fee_xch`, the exact Coinset estimate.
 
 `status` is `degraded` when API dependencies are not all healthy. Health never returns secrets or offer strings.
-
-## Structure
-
-- `src/` - web app, Cloudflare Pages
-- `public/` - `icon.png`, `og-image.png`, SPA fallback
-- `worker/` - data API Worker and D1 migrations
-- `wrangler.toml` - Worker `data`
-
-## Deploy
-
-```
-npm install
-npx wrangler d1 create xia-data
-npm run db:migrate
-npm run worker:deploy
-npm run build
-```
-
-Pages project `usexia`, build `npm run build`, output `dist`.
 
 OAuth redirect URI: `https://usexia.pages.dev/oauth/callback`
 
