@@ -1238,14 +1238,15 @@ export function App() {
   const [routeAddress, setRouteAddress] = useState<string | null>(
     INITIAL_ROUTE.address,
   );
-  // Public/mock wallet bypass: a /wallet/{address} or
-  // /address/{address} URL shows the read-only public wallet
-  // without Connect. Derive it from the pathname too, so a
-  // direct load (or tapping the Wallet tab while already on
-  // that URL, which clears routeAddress) can never fall back
-  // to the locked screen. Plain /wallet (the Wallet tab
-  // itself) shows the TEST4 deployer mock preview instead of
-  // the locked screen, until a real wallet connects.
+  // Wallet route address: /wallet/{address} or
+  // /address/{address}. Derive it from the pathname too, so a
+  // direct load can never fall back to the locked screen.
+  // Own wallet = the connected vault address, or the TEST4
+  // deployer mock while disconnected (plain /wallet and
+  // /wallet/{mock} are the mock own wallet, Send XCH shown,
+  // Wallet tab selected). Any other /wallet/{address} is a
+  // public visit: read-only, no Send, Wallet tab not
+  // selected. Same route, different address, different mode.
   const pathnameRoute =
     typeof window === "undefined"
       ? INITIAL_ROUTE
@@ -1272,6 +1273,11 @@ export function App() {
   const [vaultBalance, setVaultBalance] = useState(0);
   const [connectBusy, setConnectBusy] = useState(false);
   const walletConnected = vaultCtx !== null;
+  const ownWalletAddress = vaultCtx?.address ?? MOCK_ADDRESS;
+  const isOwnWallet =
+    view === "wallet" &&
+    (publicRouteAddress === null ||
+      publicRouteAddress === ownWalletAddress);
   const refreshBalance = async (ctx: VaultCtx) => {
     try {
       setVaultBalance(await vaultBalanceMojos(ctx.ph));
@@ -2352,6 +2358,49 @@ export function App() {
   // the vault address (never the delegate address), offers and
   // events likewise. Disconnected: plain indexer data.
   const data: State = (() => {
+    if (!vaultCtx && isOwnWallet) {
+      // Mock own wallet (disconnected): TEST4 deployer preview
+      // in the real Wallet layout, so Balance, lots and Send
+      // XCH all show for design editing. Sending still needs a
+      // real connected wallet and rejects without one.
+      const token = rawData.tokens[0];
+      const realLots = rawData.coins.filter(
+        (c) => c.ownerAddress === MOCK_ADDRESS && c.spentHeight === null,
+      );
+      const mockLots: Coin[] =
+        token && realLots.length === 0
+          ? [1, 2, 3].map((n) => ({
+              id: -n,
+              coinId: `mock${n}`.padEnd(66, "0"),
+              ticker: token.ticker,
+              amount: token.mintLot,
+              ownerAddress: MOCK_ADDRESS,
+              ownerLabel: shortAddress(MOCK_ADDRESS),
+              ownerPh: null,
+              isMine: true,
+              puzzleHash: "0".repeat(64),
+              parentCoinId: null,
+              createdHeight: token.createdHeight + n,
+              spentHeight: null,
+              lineageDepth: n,
+            }))
+          : [];
+      return {
+        ...rawData,
+        wallet: { address: MOCK_ADDRESS, xchMojos: 1234500000000 },
+        coins: [
+          ...mockLots,
+          ...rawData.coins.map((c) => ({
+            ...c,
+            isMine: c.ownerAddress === MOCK_ADDRESS,
+          })),
+        ],
+        offers: rawData.offers.map((o) => ({
+          ...o,
+          isMine: o.sellerAddress === MOCK_ADDRESS,
+        })),
+      };
+    }
     if (!vaultCtx?.delegatePh) return rawData;
     const delegateAddress = phToAddress(vaultCtx.delegatePh);
     const delegateShort = shortAddress(delegateAddress);
@@ -4101,8 +4150,8 @@ export function App() {
   // Public wallet: same Wallet layout, read-only. No Send,
   // Transfer, Burn or Sell. Mock lots only for TEST4 deployer
   // preview when that address currently holds none.
-  const renderPublicWallet = (mockAddress?: string) => {
-    const address = publicRouteAddress ?? mockAddress ?? "";
+  const renderPublicWallet = () => {
+    const address = publicRouteAddress ?? "";
     const realLots = data.coins.filter((c) => c.ownerAddress === address && c.spentHeight === null);
     const isMock = address === MOCK_ADDRESS && realLots.length === 0;
     const token = data.tokens[0];
@@ -6890,12 +6939,15 @@ export function App() {
             </button>
           </div>
           <nav aria-label="XIA sections" className="mt-4 grid grid-cols-4 pb-2 lg:flex">
-            {navItems.map((item) => (
+            {navItems.map((item) => {
+              const selected =
+                item.id === "wallet" ? isOwnWallet : view === item.id;
+              return (
               <button
                 key={item.id}
                 type="button"
                 aria-label={`Open ${item.label}`}
-                aria-current={view === item.id ? "page" : undefined}
+                aria-current={selected ? "page" : undefined}
                 onClick={() => {
                   setNotice("");
                   setError("");
@@ -6906,18 +6958,21 @@ export function App() {
                   setExplorerFocusTxId(null);
                   setTradeFocusTxId(null);
                   setActivityFocusTxId(null);
-                  setRouteAddress(null);
+                  setRouteAddress(
+                    item.id === "wallet" ? ownWalletAddress : null,
+                  );
                   setView(item.id);
                 }}
                 className={`border px-2 py-2 font-mono text-xs font-bold lg:flex-1 ${
-                  view === item.id
+                  selected
                     ? "border-[#d9e96f] bg-[#d9e96f] text-[#34445e]"
                     : "border-[#2b3d5a] bg-[#0a121f] text-[#93a5bd]"
                 }`}
               >
                 {item.label}
               </button>
-            ))}
+              );
+            })}
           </nav>
         </div>
       </header>
@@ -6939,7 +6994,7 @@ export function App() {
         {view === "deploy" && renderDeploy()}
         {view === "explorer" && renderExplorer()}
         {view === "wallet" &&
-          (publicRouteAddress ? renderPublicWallet() : walletConnected ? renderWallet() : renderPublicWallet(MOCK_ADDRESS))}
+          (isOwnWallet ? renderWallet() : renderPublicWallet())}
         {view === "address" && renderPublicWallet()}
         {view === "activity" &&
           (walletConnected ? renderActivity() : renderLocked("Activity"))}

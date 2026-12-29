@@ -157,10 +157,20 @@ body { background: var(--bg); color: var(--text); overflow: hidden; }
    screen instead of pushing the column into a scroll. Mobile
    stacks it under the list at natural height with a fixed-height
    chart. */
-.xia-market-list { flex: 1 1 auto; min-height: 20rem; overflow-y: auto; }
+/* Mobile: the list panel is first on the stacked Market page, so
+   size the list to the visible screen (100dvh minus header/nav,
+   main padding, panel chrome, search and footer) instead of a
+   fixed short box. On a long phone the list stretches longer and
+   fills the height; chart/details follow below the fold. */
+.xia-market-list {
+  flex: 1 1 auto;
+  height: max(20rem, calc(100dvh - 20.5rem - env(safe-area-inset-bottom, 0px)));
+  min-height: 20rem;
+  overflow-y: auto;
+}
 .xia-chart-svg { height: clamp(9rem, 28dvh, 24rem); }
 @media (min-width: 1024px) {
-  .xia-market-list { min-height: 0; }
+  .xia-market-list { height: auto; min-height: 0; }
   .xia-market-side { min-height: 0; overflow: hidden; }
   .xia-market-side > :not(.xia-market-chart-panel) {
     flex: none;
