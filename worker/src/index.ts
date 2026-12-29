@@ -1,15 +1,22 @@
 // XIA data API Worker: 
 //
-// Public read API (Docs -> API Reference):
+// Public read API (Docs -> API Reference). List routes take
+// ?page=1&limit=50 (limit max 200) and return page/limit/
+// total/total_pages beside the rows:
 //   GET /api/health
-//   GET /api/tokens
+//   GET /api/tokens?page=1&limit=50
 //   GET /api/tokens/{ticker}-{coinId}
-//   GET /api/offers?ticker=XIA
-//   GET /api/bids?ticker=XIA
-//   GET /api/transactions?ticker=XIA&status=Success
+//   GET /api/offers?ticker=XIA&status=open
+//   GET /api/bids?ticker=XIA&status=open
+//   GET /api/transactions?ticker=XIA&type=buy&status=Success
+//   GET /api/blocks?page=1&limit=50
 //   GET /api/blocks/latest
+//   GET /api/blocks/{height}
+//   GET /api/wallets/{address}
 //   GET /api/wallets/{address}/lots
 //   GET /api/activity/{address}
+//   GET /api/stats
+//   GET /api/fee
 // Frontend endpoints (same Worker):
 //   GET /api/state  GET /api/price  GET /api/fee
 //   POST /api/block-records  POST /api/actions/{name}
@@ -37,6 +44,34 @@ export interface Env {
 }
 
 const MOJOS_PER_XCH = 1_000_000_000_000;
+const xchOf = (mojos: number | null | undefined) =>
+  mojos === null || mojos === undefined ? null : mojos / MOJOS_PER_XCH;
+
+// Professional list paging: ?page=1&limit=50, limit capped at
+// 200 so one call can never dump the whole indexer.
+function paginate<T>(rows: T[], url: URL) {
+  const page = Math.max(1, Math.floor(Number(url.searchParams.get("page"))) || 1);
+  const rawLimit = Math.floor(Number(url.searchParams.get("limit")));
+  const limit = Math.min(200, Math.max(1, rawLimit || 50));
+  const total = rows.length;
+  return {
+    items: rows.slice((page - 1) * limit, page * limit),
+    page,
+    limit,
+    total,
+    total_pages: Math.max(1, Math.ceil(total / limit)),
+  };
+}
+const pageMeta = (p: ReturnType<typeof paginate>) => ({
+  page: p.page, limit: p.limit, total: p.total, total_pages: p.total_pages,
+});
+// Offer/bid status words: open, closed (filled), cancelled.
+// Filters accept filled/closed and cancel/cancelled alike.
+const publicStatus = (status: string) => (status === "filled" ? "closed" : status);
+function statusFilter(url: URL) {
+  const raw = (url.searchParams.get("status") ?? "all").toLowerCase();
+  return raw === "closed" ? "filled" : raw === "cancel" ? "cancelled" : raw;
+}
 
 function cors(origin: string | null): Record<string, string> {
   const allowed =
@@ -104,12 +139,18 @@ const publicToken = (t: Token) => ({
   ticker: t.ticker,
   name: t.name,
   coin_id: t.deployId?.replace(/^0x/i, "") ?? null,
+  supply: t.maxSupply,
   max_supply: t.maxSupply,
+  lot: t.mintLot,
   mint_lot: t.mintLot,
   mint_price_mojos: t.mintPriceMojos,
+  mint_price_xch: xchOf(t.mintPriceMojos),
   max_per_wallet: t.maxPerWallet,
+  max_lots: t.maxLots,
   minted_lots: t.mintedLots,
+  minted_units: t.mintedUnits,
   remaining_lots: Math.max(0, t.maxLots - t.mintedLots),
+  status: t.mintedLots >= t.maxLots ? "sold_out" : "minting",
   holders: t.holders,
   volume_xch: t.volumeXch,
   last_price_xch: t.lastPriceXch,
@@ -117,6 +158,7 @@ const publicToken = (t: Token) => ({
   block_deployed: t.createdHeight,
   floor_mojos:
     t.floorXch === null ? null : Math.round(t.floorXch * MOJOS_PER_XCH),
+  floor_xch: t.floorXch,
 });
 
 const publicLot = (c: State["coins"][number]) => ({
@@ -124,67 +166,192 @@ const publicLot = (c: State["coins"][number]) => ({
   ticker: c.ticker,
   amount: c.amount,
   owner: c.ownerAddress,
+  status: c.spentHeight === null ? "unspent" : "spent",
   puzzle_hash: c.puzzleHash,
   parent_coin: c.parentCoinId,
   created_height: c.createdHeight,
   spent_height: c.spentHeight,
+  block: c.createdHeight,
   lineage_depth: c.lineageDepth,
 });
 
-const publicBid = (b: State["bids"][number]) => ({
+const coinIdOf = (state: State, coinDbId: number | null) =>
+  coinDbId === null
+    ? null
+    : (state.coins.find((c) => c.id === coinDbId)?.coinId ?? null);
+
+const publicBid = (state: State, b: State["bids"][number]) => ({
+  id: b.id,
   ticker: b.ticker,
   amount: b.amount,
   price_mojos: b.priceMojos,
+  price_xch: xchOf(b.priceMojos),
+  maker: b.buyerAddress,
   buyer: b.buyerAddress,
   seller: b.sellerAddress,
-  status: b.status,
+  status: publicStatus(b.status),
+  coin_id: coinIdOf(state, b.coinDbId),
+  created_block: b.createdHeight,
+  filled_block: b.filledHeight,
+  cancelled_block: b.cancelledHeight,
   block: b.filledHeight ?? b.cancelledHeight ?? b.createdHeight,
   date: b.historyAt,
 });
 
 const publicOffer = (o: State["offers"][number]) => ({
+  id: o.id,
   ticker: o.ticker,
   amount: o.amount,
   price_mojos: o.priceMojos,
+  price_xch: xchOf(o.priceMojos),
+  maker: o.sellerAddress,
   seller: o.sellerAddress,
   buyer: o.buyerAddress,
-  status: o.status,
+  status: publicStatus(o.status),
+  coin_id: o.coinId,
+  descendant_coin_id: o.descendantCoinId,
+  created_block: o.createdHeight,
+  filled_block: o.filledHeight,
+  cancelled_block: o.cancelledHeight,
   block: o.filledHeight ?? o.cancelledHeight ?? o.createdHeight,
   date: o.historyAt,
-  coin_id: o.coinId,
 });
 
 // Confirmed chain rows only, so status is Success; the status
 // query filters on it (Pending/Failed rows exist only in a
-// connected wallet session, never in the indexer).
-function transactions(state: State, ticker: string | null, status: string | null) {
-  const tokenByTicker = new Map(state.tokens.map((t) => [t.ticker, t]));
-  const rows = state.events.map((e) => {
+// connected wallet session, never in the indexer). Every row
+// carries type, from, to, coin_id and value so one summary
+// call shows the whole movement.
+type TxFilter = {
+  ticker?: string | null;
+  status?: string | null;
+  type?: string | null;
+  address?: string | null;
+};
+function transactions(state: State, filter: TxFilter = {}) {
+  const tokenByTicker = new Map<string, Token>(state.tokens.map((t) => [t.ticker, t]));
+  const descendantOf = new Map<string, State["coins"][number]>(
+    state.coins
+      .filter((c) => c.parentCoinId)
+      .map((c) => [c.parentCoinId as string, c]),
+  );
+  const used = new Set<string>();
+  const takeCoin = (pred: (c: State["coins"][number]) => boolean) => {
+    const coin = state.coins.find((c) => !used.has(c.coinId) && pred(c));
+    if (coin) used.add(coin.coinId);
+    return coin;
+  };
+  // Oldest first so same-height lots match their own event.
+  const events = [...state.events].sort(
+    (a, b) => a.height - b.height || a.id - b.id,
+  );
+  const rows = events.map((e) => {
     const found = state.tokens.map((t) => t.ticker).find((t) =>
       new RegExp(`(^|[^A-Z0-9])${t}([^A-Z0-9]|$)`).test(e.summary),
     );
     const amount = /^([\d,]+)/.exec(e.summary)?.[1];
     const token = found ? tokenByTicker.get(found) : undefined;
-    const filled = e.kind === "TRADE"
-      ? state.offers.find((o) => o.status === "filled" && o.filledHeight === e.height && o.ticker === found)
-      : undefined;
+    let type = e.kind.charAt(0) + e.kind.slice(1).toLowerCase();
+    let from: string | null = null;
+    let to: string | null = null;
+    let coinId: string | null = null;
+    let valueMojos: number | null = null;
+    let offerId: number | null = null;
+    let bidId: number | null = null;
+    if (e.kind === "DEPLOY") {
+      type = "Deploy";
+      to = token?.deployerAddress ?? null;
+      coinId = token?.deployId?.replace(/^0x/i, "") ?? null;
+    } else if (e.kind === "MINT") {
+      type = "Mint";
+      const coin = takeCoin(
+        (c) => c.ticker === found && c.lineageDepth === 0 && c.createdHeight === e.height,
+      );
+      from = token?.deployerAddress ?? null;
+      to = coin?.ownerAddress ?? null;
+      coinId = coin?.coinId ?? null;
+      valueMojos = token && token.mintPriceMojos > 0 ? token.mintPriceMojos : null;
+    } else if (e.kind === "TRANSFER") {
+      type = "Transfer";
+      const spent = takeCoin(
+        (c) => c.ticker === found && c.spentHeight === e.height && descendantOf.has(c.coinId),
+      );
+      const descendant = spent ? descendantOf.get(spent.coinId) : undefined;
+      from = spent?.ownerAddress ?? null;
+      to = descendant?.ownerAddress ?? null;
+      coinId = descendant?.coinId ?? null;
+    } else if (e.kind === "BURN") {
+      type = "Burn";
+      const spent = takeCoin(
+        (c) => c.ticker === found && c.spentHeight === e.height && !descendantOf.has(c.coinId),
+      );
+      from = spent?.ownerAddress ?? null;
+      coinId = spent?.coinId ?? null;
+    } else if (e.kind === "TRADE") {
+      type = "Sell";
+      const filled = state.offers.find(
+        (o) => o.status === "filled" && o.filledHeight === e.height && o.ticker === found,
+      );
+      const bid = (state.bids ?? []).find(
+        (b) => b.status === "filled" && b.filledHeight === e.height && b.ticker === found,
+      );
+      from = filled?.sellerAddress ?? bid?.sellerAddress ?? null;
+      to = filled?.buyerAddress ?? bid?.buyerAddress ?? null;
+      coinId = filled?.descendantCoinId ?? coinIdOf(state, bid?.coinDbId ?? null);
+      valueMojos = filled?.priceMojos ?? bid?.priceMojos ?? null;
+      offerId = filled?.id ?? null;
+      bidId = bid?.id ?? null;
+    } else if (e.kind === "OFFER") {
+      const cancelled = e.summary.includes("cancelled");
+      type = cancelled ? "Cancel" : "List";
+      const offer = state.offers.find(
+        (o) =>
+          o.ticker === found &&
+          (cancelled
+            ? o.cancelledHeight === e.height
+            : o.createdHeight === e.height) &&
+          e.detail.includes(o.sellerLabel),
+      );
+      from = offer?.sellerAddress ?? null;
+      coinId = offer?.coinId ?? null;
+      valueMojos = offer?.priceMojos ?? null;
+      offerId = offer?.id ?? null;
+    } else if (e.kind === "BID" || e.kind === "CANCEL BID") {
+      type = e.kind === "BID" ? "Bid" : "Cancel Bid";
+      const bid = (state.bids ?? []).find(
+        (b) =>
+          b.ticker === found &&
+          e.detail.includes(b.buyerLabel) &&
+          (e.kind === "BID"
+            ? b.createdHeight === e.height
+            : b.cancelledHeight === e.height),
+      );
+      from = bid?.buyerAddress ?? null;
+      to = bid?.sellerAddress ?? null;
+      coinId = coinIdOf(state, bid?.coinDbId ?? null);
+      valueMojos =
+        bid?.priceMojos ??
+        (Math.round(Number(/at ([\d.]+) XCH/.exec(e.summary)?.[1] ?? 0) * MOJOS_PER_XCH) || null);
+      bidId = bid?.id ?? null;
+    } else if (e.kind === "XCH SEND") {
+      type = "Send";
+      valueMojos =
+        Math.round(Number(/^([\d.]+) XCH/.exec(e.summary)?.[1] ?? 0) * MOJOS_PER_XCH) || null;
+    }
     return {
-      type: e.kind === "TRADE" ? "Sell"
-        : e.kind === "BID" ? "Bid"
-        : e.kind === "CANCEL BID" ? "Cancel Bid"
-        : e.kind.charAt(0) + e.kind.slice(1).toLowerCase(),
+      id: e.id as number | null,
+      type,
       ticker: found ?? null,
       amount: e.kind === "DEPLOY" ? (token?.maxSupply ?? null)
         : amount ? Number(amount.replace(/,/g, "")) : null,
-      value_mojos: e.kind === "MINT" ? (token && token.mintPriceMojos > 0 ? token.mintPriceMojos : null)
-        : e.kind === "BID" || e.kind === "CANCEL BID"
-          ? ((state.bids ?? []).find((b) => b.ticker === found && b.createdHeight <= e.height && e.summary.includes(`${b.priceMojos / MOJOS_PER_XCH}`))?.priceMojos
-            ?? (Math.round(Number(/at ([\d.]+) XCH/.exec(e.summary)?.[1] ?? 0) * MOJOS_PER_XCH) || null))
-        : filled ? filled.priceMojos : null,
-      address: e.kind === "DEPLOY" ? (token?.deployerAddress ?? null)
-        : e.kind === "BID" || e.kind === "CANCEL BID"
-          ? ((state.bids ?? []).find((b) => b.ticker === found && b.buyerLabel !== "" && e.detail.includes(b.buyerLabel))?.buyerAddress ?? null)
-        : filled ? filled.buyerAddress : null,
+      value_mojos: valueMojos,
+      value_xch: xchOf(valueMojos),
+      from,
+      to,
+      address: to ?? from,
+      coin_id: coinId,
+      offer_id: offerId,
+      bid_id: bidId,
       block: e.height,
       summary: e.summary,
       detail: e.detail,
@@ -196,24 +363,52 @@ function transactions(state: State, ticker: string | null, status: string | null
     if (o.status === "open") continue;
     // Filled offers already appear as the indexer Sell event.
     if (o.status === "filled" && state.events.some((e) => e.kind === "TRADE" && e.height === o.filledHeight)) continue;
+    // Listed/cancelled offers already appear as OFFER events.
+    if (o.status === "cancelled" && state.events.some((e) => e.kind === "OFFER" && e.height === o.cancelledHeight)) continue;
     rows.push({
+      id: null,
       type: o.status === "cancelled" ? "Cancel" : "Sell",
       ticker: o.ticker,
       amount: o.amount,
       value_mojos: o.status === "filled" ? o.priceMojos : null,
+      value_xch: o.status === "filled" ? xchOf(o.priceMojos) : null,
+      from: o.sellerAddress,
+      to: o.buyerAddress,
       address: o.buyerAddress ?? o.sellerAddress,
+      coin_id: o.descendantCoinId ?? o.coinId,
+      offer_id: o.id,
+      bid_id: null,
       block: o.filledHeight ?? o.cancelledHeight ?? o.createdHeight,
-      summary: `${o.amount} ${o.ticker} ${o.status}`,
+      summary: `${o.amount} ${o.ticker} ${publicStatus(o.status)}`,
       detail: "",
       status: "Success",
       date: o.historyAt ?? null,
     });
   }
+  const typeWanted = filter.type?.toLowerCase() ?? null;
+  const typeMatches = (rowType: string) => {
+    if (!typeWanted) return true;
+    const row = rowType.toLowerCase();
+    // One settlement is a buy for the buyer and a sell for the
+    // seller, so buy/sell/trade all match the Sell row.
+    if (["buy", "sell", "trade"].includes(typeWanted)) return row === "sell";
+    if (typeWanted === "cancel") return row === "cancel" || row === "cancel bid";
+    return row === typeWanted;
+  };
   return rows
-    .filter((r) => !ticker || r.ticker === ticker)
-    .filter((r) => !status || r.status.toLowerCase() === status.toLowerCase())
-    .sort((a, b) => b.block - a.block);
+    .filter((r) => !filter.ticker || r.ticker === filter.ticker)
+    .filter((r) => !filter.status || r.status.toLowerCase() === filter.status.toLowerCase())
+    .filter((r) => typeMatches(r.type))
+    .filter(
+      (r) =>
+        !filter.address || r.from === filter.address || r.to === filter.address,
+    )
+    .sort((a, b) => b.block - a.block || (b.id ?? 0) - (a.id ?? 0));
 }
+
+const inscriptionsAt = (state: State, height: number) =>
+  state.tokens.filter((t) => t.createdHeight === height).length +
+  state.coins.filter((c) => c.createdHeight === height && c.lineageDepth === 0).length;
 
 async function health(env: Env, ctx?: ExecutionContext) {
   const registryLauncherConfigured = /^0x[0-9a-fA-F]{64}$/.test(
@@ -342,7 +537,7 @@ export default {
       // Frontend endpoints (D1 cache, stale-while-revalidate)
       if (path === "/api/state") return json(await cachedState(env,ctx),200,origin);
       if (path === "/api/price") return json(await cachedAction(env,ctx,"price","getChiaPrice",{},60000,(v:any)=>typeof v?.usd==="number"&&v.usd>0),200,origin);
-      if (path === "/api/fee") return json(await runAction(env,"getFeeEstimate",{}),200,origin);
+      if (path === "/api/fee") { const fee = (await runAction(env,"getFeeEstimate",{})) as { feeMojos: number }; return json({ feeMojos: fee.feeMojos, fee_xch: xchOf(fee.feeMojos) },200,origin); }
       if (path === "/api/block-records" && request.method === "POST") {
         const args:any=await request.json(); const key="blocks:"+(args.heights||[]).join(",");
         return json(await runAction(env,"getBlockRecords",args),200,origin);
@@ -368,8 +563,14 @@ export default {
 
       // Public read API
       const state = await cachedState(env,ctx);
-      if (path === "/api/tokens")
-        return json({ tokens: state.tokens.map(publicToken) }, 200, origin);
+      if (path === "/api/tokens") {
+        const ticker = url.searchParams.get("ticker");
+        const rows = state.tokens
+          .filter((t) => !ticker || t.ticker === ticker.toUpperCase())
+          .map(publicToken);
+        const p = paginate(rows, url);
+        return json({ tokens: p.items, ...pageMeta(p) }, 200, origin);
+      }
       const tokenMatch = /^\/api\/tokens\/(.+)-([0-9a-fA-F]{64})$/.exec(path);
       if (tokenMatch) {
         const token = state.tokens.find(
@@ -383,44 +584,34 @@ export default {
       }
       if (path === "/api/offers") {
         const ticker = url.searchParams.get("ticker");
-        const status = url.searchParams.get("status") ?? "open";
-        return json(
-          {
-            offers: state.offers
-              .filter((o) => !ticker || o.ticker === ticker)
-              .filter((o) => status === "all" || o.status === status)
-              .map(publicOffer),
-          },
-          200,
-          origin,
-        );
+        const status = statusFilter(url);
+        const rows = state.offers
+          .filter((o) => !ticker || o.ticker === ticker.toUpperCase())
+          .filter((o) => status === "all" || o.status === status)
+          .map(publicOffer);
+        const p = paginate(rows, url);
+        return json({ offers: p.items, ...pageMeta(p) }, 200, origin);
       }
       if (path === "/api/bids") {
         const ticker = url.searchParams.get("ticker");
-        const status = url.searchParams.get("status") ?? "open";
-        return json(
-          {
-            bids: (state.bids ?? [])
-              .filter((b) => !ticker || b.ticker === ticker)
-              .filter((b) => status === "all" || b.status === status)
-              .map(publicBid),
-          },
-          200,
-          origin,
-        );
+        const status = statusFilter(url);
+        const rows = (state.bids ?? [])
+          .filter((b) => !ticker || b.ticker === ticker.toUpperCase())
+          .filter((b) => status === "all" || b.status === status)
+          .map((b) => publicBid(state, b));
+        const p = paginate(rows, url);
+        return json({ bids: p.items, ...pageMeta(p) }, 200, origin);
       }
-      if (path === "/api/transactions")
-        return json(
-          {
-            transactions: transactions(
-              state,
-              url.searchParams.get("ticker"),
-              url.searchParams.get("status"),
-            ),
-          },
-          200,
-          origin,
-        );
+      if (path === "/api/transactions") {
+        const rows = transactions(state, {
+          ticker: url.searchParams.get("ticker")?.toUpperCase() ?? null,
+          status: url.searchParams.get("status"),
+          type: url.searchParams.get("type"),
+          address: url.searchParams.get("address"),
+        });
+        const p = paginate(rows, url);
+        return json({ transactions: p.items, ...pageMeta(p) }, 200, origin);
+      }
       if (path === "/api/blocks/latest") {
         const pk = await peak(env, ctx);
         const height = pk?.height ?? state.height;
@@ -429,21 +620,81 @@ export default {
           const records = (await runAction(env,"getBlockRecords",{heights:[height]})) as { records: { timestamp: number | null }[] };
           timestamp = records.records[0]?.timestamp ?? null;
         }
-        return json({height,header_hash:pk?.headerHash ?? null,timestamp,date:timestamp?new Date(timestamp*1000).toISOString():null,inscriptions:state.tokens.filter(t=>t.createdHeight===height).length+state.coins.filter(c=>c.createdHeight===height&&c.lineageDepth===0).length},200,origin);
+        return json({height,header_hash:pk?.headerHash ?? null,timestamp,date:timestamp?new Date(timestamp*1000).toISOString():null,inscriptions:inscriptionsAt(state,height),transactions:state.events.filter(e=>e.height===height).length},200,origin);
+      }
+      if (path === "/api/blocks") {
+        // Blocks with XIA activity, newest first, plus the
+        // current peak so page 1 always starts at the tip.
+        const heights = new Set<number>([
+          ...state.events.map((e) => e.height),
+          ...state.tokens.map((t) => t.createdHeight),
+          ...state.coins.map((c) => c.createdHeight),
+        ]);
+        const pk = await peak(env, ctx);
+        if (pk?.height) heights.add(pk.height);
+        const rows = [...heights]
+          .filter((h) => h > 0)
+          .sort((a, b) => b - a)
+          .map((height) => ({
+            height,
+            inscriptions: inscriptionsAt(state, height),
+            transactions: state.events.filter((e) => e.height === height).length,
+            date: state.events.find((e) => e.height === height)?.date ?? null,
+          }));
+        const p = paginate(rows, url);
+        return json({ blocks: p.items, ...pageMeta(p) }, 200, origin);
+      }
+      const blockMatch = /^\/api\/blocks\/(\d+)$/.exec(path);
+      if (blockMatch) {
+        const height = Number(blockMatch[1]);
+        const records = (await runAction(env,"getBlockRecords",{heights:[height]})) as { records: { headerHash: string | null; timestamp: number | null }[] };
+        const record = records.records[0];
+        if (!record?.headerHash) return json({ error: "Block not found." }, 404, origin);
+        return json({
+          height,
+          header_hash: record.headerHash,
+          timestamp: record.timestamp,
+          date: record.timestamp ? new Date(record.timestamp * 1000).toISOString() : null,
+          inscriptions: inscriptionsAt(state, height),
+          transactions: transactions(state).filter((r) => r.block === height),
+        }, 200, origin);
+      }
+      const walletMatch = /^\/api\/wallets\/([^/]+)$/.exec(path);
+      if (walletMatch) {
+        const address = decodeURIComponent(walletMatch[1] as string);
+        const lots = state.coins.filter(
+          (c) => c.ownerAddress === address && c.spentHeight === null,
+        );
+        const deployed = state.tokens.filter((t) => t.deployerAddress === address);
+        return json({
+          address,
+          lots: lots.length,
+          deployed: deployed.length,
+          deployed_tokens: deployed.map((t) => t.ticker),
+          offers_open: state.offers.filter(
+            (o) => o.sellerAddress === address && o.status === "open",
+          ).length,
+          bids_open: (state.bids ?? []).filter(
+            (b) => b.buyerAddress === address && b.status === "open",
+          ).length,
+        }, 200, origin);
       }
       const lotsMatch = /^\/api\/wallets\/([^/]+)\/lots$/.exec(path);
       if (lotsMatch) {
         const address = decodeURIComponent(lotsMatch[1] as string);
-        return json(
-          {
-            address,
-            lots: state.coins
-              .filter((c) => c.ownerAddress === address && c.spentHeight === null)
-              .map(publicLot),
-          },
-          200,
-          origin,
-        );
+        const ticker = url.searchParams.get("ticker");
+        const status = (url.searchParams.get("status") ?? "unspent").toLowerCase();
+        const rows = state.coins
+          .filter((c) => c.ownerAddress === address)
+          .filter((c) => !ticker || c.ticker === ticker.toUpperCase())
+          .filter((c) =>
+            status === "all" ? true
+            : status === "spent" ? c.spentHeight !== null
+            : c.spentHeight === null,
+          )
+          .map(publicLot);
+        const p = paginate(rows, url);
+        return json({ address, lots: p.items, ...pageMeta(p) }, 200, origin);
       }
       const activityMatch = /^\/api\/activity\/([^/]+)$/.exec(path);
       if (activityMatch) {
@@ -452,11 +703,19 @@ export default {
           address.length > 13
             ? `${address.slice(0, 6)}…${address.slice(-6)}`
             : address;
+        const rows = transactions(state).filter(
+          (r) =>
+            r.from === address ||
+            r.to === address ||
+            r.summary.includes(short) ||
+            r.detail.includes(short),
+        );
+        const p = paginate(rows, url);
         return json(
           {
             address,
             lots: state.coins
-              .filter((c) => c.ownerAddress === address)
+              .filter((c) => c.ownerAddress === address && c.spentHeight === null)
               .map(publicLot),
             offers: state.offers
               .filter(
@@ -467,17 +726,32 @@ export default {
               .filter(
                 (b) => b.buyerAddress === address || b.sellerAddress === address,
               )
-              .map(publicBid),
-            transactions: transactions(state, null, null).filter(
-              (r) =>
-                r.address === address ||
-                r.summary.includes(short) ||
-                r.detail.includes(short),
-            ),
+              .map((b) => publicBid(state, b)),
+            transactions: p.items,
+            ...pageMeta(p),
           },
           200,
           origin,
         );
+      }
+      if (path === "/api/stats") {
+        const pk = await peak(env, ctx);
+        return json({
+          tokens: state.tokens.length,
+          inscriptions:
+            state.tokens.length +
+            state.tokens.reduce((sum, t) => sum + t.mintedLots, 0),
+          minted_lots: state.tokens.reduce((sum, t) => sum + t.mintedLots, 0),
+          holders: new Set(
+            state.coins
+              .filter((c) => c.spentHeight === null && c.ownerAddress !== "")
+              .map((c) => c.ownerAddress),
+          ).size,
+          offers_open: state.offers.filter((o) => o.status === "open").length,
+          bids_open: (state.bids ?? []).filter((b) => b.status === "open").length,
+          volume_xch: state.tokens.reduce((sum, t) => sum + t.volumeXch, 0),
+          latest_block: pk?.height ?? state.height,
+        }, 200, origin);
       }
       return json({ error: "Not found." }, 404, origin);
     } catch (e) {

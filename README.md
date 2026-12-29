@@ -32,17 +32,52 @@ Rules live in Chia puzzles, not in a server database.
 
 Base URL: `https://usexia.pages.dev/api`
 
+List routes page with `?page=1&limit=50` (limit up to 200) and return
+`page`, `limit`, `total`, and `total_pages` beside the rows.
+
 ```
 GET /health
-GET /tokens
+GET /tokens?page=1&limit=50
 GET /tokens/{ticker}-{coinId}
-GET /offers?ticker=XIA
-GET /bids?ticker=XIA
-GET /transactions?ticker=XIA&status=Success
+GET /offers?page=1&limit=50
+GET /offers?ticker=XIA&status=open
+GET /bids?page=1&limit=50
+GET /bids?ticker=XIA&status=open
+GET /transactions?page=1&limit=50
+GET /transactions?ticker=XIA&type=buy&status=Success
+GET /blocks?page=1&limit=50
 GET /blocks/latest
+GET /blocks/{height}
+GET /wallets/{address}
 GET /wallets/{address}/lots
 GET /activity/{address}
+GET /stats
+GET /fee
 ```
+
+- Tokens carry supply, lot, mint price in mojos and XCH, max per wallet,
+  minted and remaining lots, status (`minting` or `sold_out`), holders,
+  volume, last price, deployer address, block deployed, and floor.
+- Offers carry maker/seller and buyer addresses; bids carry maker/buyer
+  and seller addresses. Both carry price in mojos and XCH, coin ID,
+  created/filled/cancelled block, and status `open`, `closed`, or
+  `cancelled`. Filter with `ticker` and `status` (`status=all` for every
+  row). Offer strings are never served.
+- Transactions carry type (`Deploy`, `Mint`, `Transfer`, `Burn`, `List`,
+  `Sell`, `Cancel`, `Bid`, `Cancel Bid`, `Send`), ticker, amount, value
+  in mojos and XCH, `from` and `to` addresses, coin ID, offer/bid ID,
+  block, date, and status (`Pending`, `Success`, `Failed`). Filter with
+  `ticker`, `type`, `status`, and `address`; `type=buy`, `type=sell`,
+  and `type=trade` all match a settlement row.
+- Blocks list blocks with XIA activity, newest first from the peak, with
+  inscription and transaction counts. One block adds header hash,
+  timestamp, and its transaction rows.
+- Wallet summary carries unspent lot count, deployed count and tickers,
+  open offers, and open bids. Wallet lots take `status=unspent|spent|all`
+  and `ticker`. Activity carries lots, offers, bids, and paged
+  transactions for one address. Stats carries tokens, inscriptions,
+  minted lots, holders, open offers/bids, volume, and latest block.
+  Fee carries `feeMojos` and `fee_xch`, the exact Coinset estimate.
 
 `status` is `degraded` when API dependencies are not all healthy. Health never returns secrets or offer strings.
 
