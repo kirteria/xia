@@ -5967,7 +5967,7 @@ export function App() {
                           : "-"
                         : `${fmtPrice(token.floorXch)} XCH`,
                     )}
-                    {detailRow("Listed Bids", fmtInt(openBids.length))}
+                    <div className="flex h-8 items-center [&>*]:w-full">{detailRow("Listed Bids", fmtInt(openBids.length))}</div>
                     {detailRow(
                       "Balance",
                       `${balanceXch > 0 && balanceXch < 0.00005 ? fmtTiny(balanceXch) : balanceXch.toFixed(4)} XCH`,
@@ -6090,7 +6090,7 @@ export function App() {
                     </div>
                     <div className="flex min-h-0 flex-1 flex-col justify-center gap-2.5">
                       {detailRow("Coin", sellCoin ? trunc(sellCoin.coinId, 12) : "-")}
-                      {detailRow("Offer", selectedBid ? `#${selectedBid.id}` : "-")}
+                      <div className="flex h-8 items-center [&>*]:w-full">{detailRow("Offer", selectedBid ? `#${selectedBid.id}` : "-")}</div>
                       {detailRow(
                         "Receive",
                         selectedBid ? `${fmtPrice(selectedBid.priceXch)} XCH` : "-",
