@@ -17,12 +17,17 @@
 // No wallet credential ever reaches this Worker.
 
 import { drizzle } from "drizzle-orm/d1";
-import { Actions, setRegistryLauncherId } from "./xia-actions";
+import { Actions, setRegistryLauncherId, setCoinsetApi } from "./xia-actions";
 import * as schema from "./schema";
 
 export interface Env {
   DB: D1Database;
   REGISTRY_LAUNCHER_ID: string;
+  COINSET_API: string;
+  CHIA_CLOUD_API?: string;
+  CHIA_CLOUD_OAUTH_AUTHORIZE_URL?: string;
+  CHIA_CLOUD_OAUTH_TOKEN_URL?: string;
+  CHIA_CLOUD_OAUTH_REVOKE_URL?: string;
 }
 
 const MOJOS_PER_XCH = 1_000_000_000_000;
@@ -55,7 +60,7 @@ async function runAction(
   name: string,
   args: unknown,
 ): Promise<unknown> {
-  setRegistryLauncherId(env.REGISTRY_LAUNCHER_ID);
+  setRegistryLauncherId(env.REGISTRY_LAUNCHER_ID); setCoinsetApi(env.COINSET_API);
   const action = (Actions as Record<string, {
     request?: { parse: (v: unknown) => unknown };
     handler: (ctx: Ctx, args: unknown) => Promise<unknown>;

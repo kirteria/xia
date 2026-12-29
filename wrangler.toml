@@ -11,4 +11,4 @@ database_id = "eb4f1307-c548-4d44-b9c9-cdd3c12a8540"
 migrations_dir = "worker/migrations"
 
 [vars]
-REGISTRY_LAUNCHER_ID = "0x103f110bdaf44cb224260bfc3321b5b66527e1b78777ed2b782da5dd96afad49"
+# Values set in Cloudflare Worker variables, not hardcoded here.

@@ -354,6 +354,8 @@ const labelOfPh = (ph: string | null): string => shortAddress(addressOfPh(ph));
 // ---------------------------------------------------------------------------
 // Set from Worker variable REGISTRY_LAUNCHER_ID (wrangler [vars]).
 let REGISTRY_LAUNCHER_ID = "";
+let COINSET_API = "";
+export function setCoinsetApi(v:string){COINSET_API=(v||"").replace(/\/$/,"");}
 export function setRegistryLauncherId(id: string | undefined) {
   const v = (id ?? "").trim().toLowerCase();
   if (!/^0x[0-9a-f]{64}$/.test(v))
@@ -477,7 +479,7 @@ let indexerInFlight: Promise<IndexerStatus> | null = null;
 let registryCache: RegistryState | null = null;
 
 async function coinsetPost<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(`https://api.coinset.org${path}`, {
+  const res = await fetch(`${COINSET_API}${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -1096,7 +1098,7 @@ export const Actions = {
           };
           try {
             const res = await fetch(
-              "https://api.coinset.org/get_block_record_by_height",
+              `${COINSET_API}/get_block_record_by_height`,
               {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
@@ -1138,7 +1140,7 @@ export const Actions = {
                   record = { ...record, timestamp: prevCached.timestamp };
                 } else {
                   const prevRes = await fetch(
-                    "https://api.coinset.org/get_block_record_by_height",
+                    `${COINSET_API}/get_block_record_by_height`,
                     {
                       method: "POST",
                       headers: { "Content-Type": "application/json" },
@@ -1242,7 +1244,7 @@ export const Actions = {
         return { feeMojos: feeEstimateCache.feeMojos };
       }
       try {
-        const res = await fetch("https://api.coinset.org/get_fee_estimate", {
+        const res = await fetch(`${COINSET_API}/get_fee_estimate`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ cost: 20_000_000, target_times: [60] }),

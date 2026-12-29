@@ -25,9 +25,12 @@ const C: Any = W.CLVM;
 const X: Any = W.XIA;
 const XC: Any = W.__xiaExtraConditions;
 
-export const VAULT_URL = "https://vault.chia.net/";
-const API_URL = "https://api.vault.chia.net/graphql";
-const COINSET = "https://api.coinset.org/";
+export const VAULT_URL =
+  (import.meta.env.VITE_CHIA_CLOUD_WALLET_URL as string | undefined) ?? "";
+const API_URL =
+  (import.meta.env.VITE_CHIA_CLOUD_API as string | undefined) ?? "";
+const COINSET =
+  ((import.meta.env.VITE_COINSET_API as string | undefined) ?? "").replace(/\/?$/, "/");
 export const FEE = 100000000n; // 0.0001 XCH
 const REG_MOD_HASH =
   "0xac68873f35a02935d82783706e7d42d948c225ac10813bd25edc25a8ac949737";
@@ -249,22 +252,17 @@ async function pollConfirm(
 }
 
 // ---------------- Cloud OAuth (only auth) ----------------
-// CONFIG PLACEHOLDER: paste the approved XIA OAuth app Client ID
-// here (public value, safe in browser code; PKCE public client, no
-// client secret). Register the app in Chia Cloud Wallet:
-// Settings -> OAuth Apps -> Built by Your Organization -> Create
-// App, with redirect URI <site origin>/oauth/callback and the
-// scopes below, then wait for status Approved. Until a client id
-// is set, Connect shows that exact setup in the Wallet tab.
 export const XIA_OAUTH_CLIENT_ID =
   (import.meta.env.VITE_XIA_OAUTH_CLIENT_ID as string | undefined) ?? "";
 export const OAUTH_SCOPES =
   "wallet.read offer.create offer.read offer.accept offer.cancel " +
   "transfer.create wallet.sign signatureRequest.submit offline_access";
 const OAUTH_AUTHORIZE_URL =
-  "https://api.vault.chia.net/api/auth/oauth2/authorize";
-const OAUTH_TOKEN_URL = "https://api.vault.chia.net/api/auth/oauth2/token";
-const OAUTH_REVOKE_URL = "https://api.vault.chia.net/api/auth/oauth2/revoke";
+  (import.meta.env.VITE_CHIA_CLOUD_OAUTH_AUTHORIZE_URL as string | undefined) ?? "";
+const OAUTH_TOKEN_URL =
+  (import.meta.env.VITE_CHIA_CLOUD_OAUTH_TOKEN_URL as string | undefined) ?? "";
+const OAUTH_REVOKE_URL =
+  (import.meta.env.VITE_CHIA_CLOUD_OAUTH_REVOKE_URL as string | undefined) ?? "";
 const OAUTH_PKCE_KEY = "xia.oauthPkce.v1";
 const OAUTH_TOKENS_KEY = "xia.oauthTokens.v1";
 

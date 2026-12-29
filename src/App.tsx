@@ -12,7 +12,6 @@ import type { Actions } from "../worker/src/xia-actions";
 import { api, type ApiResponse } from "./api";
 import { DocsSection } from "./Docs";
 import {
-  OAUTH_SCOPES,
   FEE as CLOUD_FEE,
   addressToPh,
   cloudBurn,
@@ -29,7 +28,6 @@ import {
   loadVaults,
   makeVaultCtx,
   oauthClientId,
-  oauthRedirectUri,
   phToAddress,
   revokeOAuth,
   startOAuth,
@@ -1173,8 +1171,6 @@ export function App() {
   // Real Chia Cloud Vault connection, OAuth only. Clicking
   // Connect Wallet goes straight to the Chia Cloud authorize
   // page (PKCE) — no wallet-select popup, no key form. Until an
-  // approved XIA OAuth app client id is configured, Connect
-  // opens Wallet showing the exact app-registration setup.
   const [cloudAuth, setCloudAuth] = useState<CloudAuth | null>(null);
   const [vaults, setVaults] = useState<VaultSnap[]>([]);
   const [vaultCtx, setVaultCtx] = useState<VaultCtx | null>(null);
@@ -1224,12 +1220,7 @@ export function App() {
       setVaultBalance(0);
       return;
     }
-    if (!oauthClientId()) {
-      // No approved OAuth app configured yet: Wallet shows the
-      // exact registration setup, original locked style.
-      setView("wallet");
-      return;
-    }
+    if (!oauthClientId()) return;
     setConnectBusy(true);
     void startOAuth()
       .then((url) => {
@@ -3546,68 +3537,13 @@ export function App() {
   // line of text — no card, no extra prompt, no button inside the
   // tab. The header Connect Wallet unlocks both tabs; Disconnect
   // locks them again.
-  const renderLocked = (tab: "Wallet" | "Activity") =>
-    tab === "Activity" || oauthClientId() ? (
-      <div className="flex min-h-0 flex-1 items-center justify-center px-3 text-center">
-        <p className="font-mono text-sm font-bold text-[#93a5bd]">
-          Connect wallet first to access {tab}
-        </p>
-      </div>
-    ) : (
-      // OAuth app not configured yet: original locked line, plus
-      // the exact one-time registration setup under it.
-      <div className="flex min-h-0 flex-1 overflow-y-auto px-3 py-4">
-        <div className="m-auto w-full max-w-md font-mono text-xs leading-5 text-[#93a5bd]">
-          <p className="text-center text-sm font-bold">
-            Connect wallet first to access Wallet
-          </p>
-          <p className="mt-4 text-center">
-            One-time setup: register the XIA OAuth app, then connect
-            is one tap approve in Chia Cloud Wallet.
-          </p>
-          <ol className="mt-3 list-decimal space-y-2 pl-5">
-            <li>
-              Open{" "}
-              <a
-                href="https://vault.chia.net/"
-                target="_blank"
-                rel="noreferrer"
-                className="font-bold text-[#d9e96f]"
-              >
-                vault.chia.net
-              </a>{" "}
-              and log in as organization administrator.
-            </li>
-            <li>
-              Settings → OAuth Apps → Built by Your Organization →
-              Create App.
-            </li>
-            <li>Name: XIA</li>
-            <li>
-              Redirect URI (exact):
-              <span className="block break-all font-bold text-[#e8eef5]">
-                {oauthRedirectUri()}
-              </span>
-            </li>
-            <li>
-              Requested Scopes, tick all:
-              <span className="block break-all font-bold text-[#e8eef5]">
-                {OAUTH_SCOPES}
-              </span>
-            </li>
-            <li>
-              Create App, copy the Client ID. Client Secret is not
-              needed (PKCE) — never share it.
-            </li>
-            <li>
-              Wait until the app status is Approved (Pending cannot
-              connect), then send the Client ID to put into XIA
-              config. Client ID is public, safe to send.
-            </li>
-          </ol>
-        </div>
-      </div>
-    );
+  const renderLocked = (tab: "Wallet" | "Activity") => (
+    <div className="flex min-h-0 flex-1 items-center justify-center px-3 text-center">
+      <p className="font-mono text-sm font-bold text-[#93a5bd]">
+        Connect wallet first to access {tab}
+      </p>
+    </div>
+  );
 
   const renderWallet = () => (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
