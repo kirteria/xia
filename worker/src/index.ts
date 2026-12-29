@@ -31,6 +31,7 @@ export interface Env {
   CHIA_CLOUD_OAUTH_REVOKE_URL?: string;
   CHIA_PRICE_API_URL?: string;
   CHIA_PRICE_FALLBACK_API_URL?: string;
+  COINSET_WEBHOOK_SECRET?: string;
 }
 
 const MOJOS_PER_XCH = 1_000_000_000_000;
@@ -77,6 +78,12 @@ async function runAction(
   return action.handler(ctx, parsed);
 }
 
+async function cacheGet(env:Env,key:string){try{const r=await env.DB.prepare("SELECT value,updated_at FROM cache WHERE key=?").bind(key).first<{value:string,updated_at:number}>();return r?{value:JSON.parse(r.value),age:Date.now()-r.updated_at}:null}catch{return null}}
+async function cacheSet(env:Env,key:string,value:unknown){try{await env.DB.prepare("INSERT INTO cache(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(key,JSON.stringify(value),Date.now()).run()}catch{}}
+let refreshing:Promise<unknown>|null=null;
+async function refreshState(env:Env){if(!refreshing)refreshing=runAction(env,"getState",{}).then(async v=>{await cacheSet(env,"state",v);return v}).finally(()=>refreshing=null);return refreshing}
+async function cachedState(env:Env,ctx?:ExecutionContext):Promise<State>{const c=await cacheGet(env,"state");if(c){if(c.age>60000&&ctx)ctx.waitUntil(refreshState(env).catch(()=>{}));return c.value as State}return await refreshState(env) as State}
+async function cachedAction(env:Env,ctx:ExecutionContext|undefined,key:string,name:string,args:unknown,ttl:number){const c=await cacheGet(env,key);const refresh=async()=>{const v=await runAction(env,name,args);await cacheSet(env,key,v);return v};if(c){if(c.age>ttl&&ctx)ctx.waitUntil(refresh().catch(()=>{}));return c.value}return refresh()}
 type State = Awaited<ReturnType<typeof Actions.getState.handler>>;
 type Token = State["tokens"][number];
 
@@ -146,6 +153,7 @@ function transactions(state: State, ticker: string | null, status: string | null
       summary: e.summary,
       detail: e.detail,
       status: "Success",
+      date: (e as any).date ?? null,
     };
   });
   for (const o of state.offers) {
@@ -160,6 +168,7 @@ function transactions(state: State, ticker: string | null, status: string | null
       summary: `${o.amount} ${o.ticker} ${o.status}`,
       detail: "",
       status: "Success",
+      date: o.historyAt ?? null,
     });
   }
   return rows
@@ -199,7 +208,7 @@ async function health(env: Env) {
 
   const indexerCheck = (async () => {
     if (!registryLauncherConfigured) return null;
-    return (await runAction(env, "getState", {})) as State;
+    return await cachedState(env);
   })();
 
   const priceCheck = (async () => {
@@ -269,7 +278,7 @@ async function health(env: Env) {
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const origin = request.headers.get("origin");
     const path = url.pathname.replace(/\/+$/, "") || "/";
@@ -280,19 +289,31 @@ export default {
         const result = await health(env);
         return json(result, result.status === "ok" ? 200 : 503, origin);
       }
-      // Frontend endpoints
-      if (path === "/api/state")
-        return json(await runAction(env, "getState", {}), 200, origin);
-      if (path === "/api/price")
-        return json(await runAction(env, "getChiaPrice", {}), 200, origin);
-      if (path === "/api/fee")
-        return json(await runAction(env, "getFeeEstimate", {}), 200, origin);
-      if (path === "/api/block-records" && request.method === "POST")
-        return json(
-          await runAction(env, "getBlockRecords", await request.json()),
-          200,
-          origin,
-        );
+      if (path === "/api/webhooks/coinset" && request.method === "POST") {
+        const raw = await request.text();
+        let body:any={}; try{body=JSON.parse(raw)}catch{}
+        if (body.type === "coinset.webhook.verify") return json({challenge: body.challenge ?? request.headers.get("x-coinset-webhook-challenge")},200,origin);
+        const secret=env.COINSET_WEBHOOK_SECRET;
+        if (secret) {
+          const ts=request.headers.get("x-coinset-timestamp-ms")||""; const sig=(request.headers.get("x-coinset-signature")||"").toLowerCase();
+          const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+          const mac=await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(ts+"."+raw));
+          const hex=[...new Uint8Array(mac)].map(b=>b.toString(16).padStart(2,"0")).join("");
+          if (hex!==sig) return json({error:"Invalid signature."},401,origin);
+        }
+        const eventId=request.headers.get("x-coinset-event-id");
+        if (eventId) { const seen=await env.DB.prepare("INSERT OR IGNORE INTO webhook_events(event_id,received_at) VALUES(?,?)").bind(eventId,Date.now()).run(); if(!seen.meta.changes) return json({ok:true,duplicate:true},200,origin); }
+        ctx.waitUntil(refreshState(env).catch(()=>{}));
+        return json({ok:true},200,origin);
+      }
+      // Frontend endpoints (D1 cache, stale-while-revalidate)
+      if (path === "/api/state") return json(await cachedState(env,ctx),200,origin);
+      if (path === "/api/price") return json(await cachedAction(env,ctx,"price","getChiaPrice",{},60000),200,origin);
+      if (path === "/api/fee") return json(await cachedAction(env,ctx,"fee","getFeeEstimate",{},60000),200,origin);
+      if (path === "/api/block-records" && request.method === "POST") {
+        const args:any=await request.json(); const key="blocks:"+(args.heights||[]).join(",");
+        return json(await cachedAction(env,ctx,key,"getBlockRecords",args,300000),200,origin);
+      }
       const actionMatch = /^\/api\/actions\/([A-Za-z]+)$/.exec(path);
       if (actionMatch && request.method === "POST") {
         const name = actionMatch[1] as string;
@@ -305,7 +326,7 @@ export default {
       }
 
       // Public read API
-      const state = (await runAction(env, "getState", {})) as State;
+      const state = await cachedState(env,ctx);
       if (path === "/api/tokens")
         return json({ tokens: state.tokens.map(publicToken) }, 200, origin);
       const tokenMatch = /^\/api\/tokens\/(.+)-([0-9a-fA-F]{64})$/.exec(path);
@@ -346,15 +367,14 @@ export default {
           origin,
         );
       if (path === "/api/blocks/latest") {
-        const records = (await runAction(env, "getBlockRecords", {
-          heights: state.height > 0 ? [state.height] : [],
-        })) as { records: { height: number; headerHash: string | null; timestamp: number | null }[] };
+        const records = (await cachedAction(env,ctx,"blocks:"+state.height,"getBlockRecords",{heights:state.height>0?[state.height]:[]},300000)) as { records: { height: number; headerHash: string | null; timestamp: number | null }[] };
         const record = records.records[0];
         return json(
           {
             height: state.height,
             header_hash: record?.headerHash ?? null,
             timestamp: record?.timestamp ?? null,
+            date: record?.timestamp ? new Date(record.timestamp*1000).toISOString() : null,
             inscriptions: state.coins.filter(
               (c) => c.createdHeight === state.height,
             ).length,
@@ -414,5 +434,8 @@ export default {
         origin,
       );
     }
+  },
+  async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil((async()=>{await refreshState(env);await cachedAction(env,undefined,"price","getChiaPrice",{},0);})().catch(()=>{}));
   },
 };

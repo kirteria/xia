@@ -12,3 +12,6 @@ migrations_dir = "worker/migrations"
 
 [vars]
 # Values set in Cloudflare Worker variables, not hardcoded here.
+
+[triggers]
+crons = ["* * * * *"]

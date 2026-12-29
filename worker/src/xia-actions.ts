@@ -41,14 +41,8 @@ const shortAddress = (address: string) =>
       ? `${address.slice(0, 6)}…${address.slice(-6)}`
       : address;
 
-async function logEvent(
-  db: Db,
-  height: number,
-  kind: string,
-  summary: string,
-  detail: string,
-) {
-  await db.insert(schema.events).values({ height, kind, summary, detail });
+async function logEvent(db: Db, height: number, kind: string, summary: string, detail: string, timestamp?: number) {
+  await db.insert(schema.events).values({ height, kind, summary, detail, ...(timestamp ? { createdAt: new Date(timestamp*1000) } : {}) });
 }
 
 async function getWallet(db: Db) {
@@ -542,7 +536,7 @@ type ChainCoin = {
   ownerPh: string | null;
   depth: number;
 };
-type ChainEvent = { height: number; kind: string; summary: string; detail: string };
+type ChainEvent = { height: number; kind: string; summary: string; detail: string; timestamp?: number };
 type ChainTrade = {
   ticker: string;
   amount: number;
@@ -632,6 +626,7 @@ async function syncIndexer(db: Db): Promise<IndexerStatus> {
           deployHeights.set(ticker, height);
           events.push({
             height,
+            timestamp: children[0]?.timestamp,
             kind: "DEPLOY",
             summary: `${ticker} deployed by ${labelOfPh(deployer)}`,
             detail: `max supply ${Number(supply).toLocaleString("en-US")} · mint lot ${Number(lot).toLocaleString("en-US")} · ${Number(total).toLocaleString("en-US")} lots possible · mint price ${price === 0n ? "free" : `${xchMsg(Number(price) / MOJOS_PER_XCH)} XCH`} · max per wallet ${max === 0n ? "unlimited" : Number(max).toLocaleString("en-US")} · launcher ${REGISTRY_LAUNCHER_ID.slice(0, 10)}…`,
@@ -677,6 +672,7 @@ async function syncIndexer(db: Db): Promise<IndexerStatus> {
           });
           events.push({
             height,
+            timestamp: root.timestamp,
             kind: "MINT",
             summary: `${Number(record.lot).toLocaleString("en-US")} ${record.ticker} minted to ${labelOfPh(ownerPh)}`,
             detail: `coin ${root.coinId.slice(0, 18)}… · 1 mojo locked · spent_height ${root.spent ? root.spent_block_index.toLocaleString("en-US") : "null"}`,
@@ -740,6 +736,7 @@ async function syncIndexer(db: Db): Promise<IndexerStatus> {
           if (mode === 1n || children.length === 0) {
             events.push({
               height,
+              timestamp: coin.timestamp,
               kind: "BURN",
               summary: `${Number(root.lot).toLocaleString("en-US")} ${root.ticker} burned by ${labelOfPh(ownerPh)}`,
               detail: `coin ${coin.coinId.slice(0, 18)}… spent at ${height.toLocaleString("en-US")} · no descendant · lot destroyed, supply decreases`,
@@ -767,6 +764,7 @@ async function syncIndexer(db: Db): Promise<IndexerStatus> {
             } else if (action === 0n && recipient) {
               event = {
                 height,
+                timestamp: descendant.timestamp,
                 kind: "TRANSFER",
                 summary: `${Number(root.lot).toLocaleString("en-US")} ${root.ticker} → ${labelOfPh(recipient)}`,
                 detail: `${labelOfPh(ownerPh)} sent · old coin spent at ${height.toLocaleString("en-US")} · descendant ${descendant.coinId.slice(0, 18)}… created unspent · same ticker, same amount`,
@@ -800,6 +798,7 @@ async function syncIndexer(db: Db): Promise<IndexerStatus> {
               });
               event = {
                 height,
+                timestamp: descendant.timestamp,
                 kind: "TRADE",
                 summary: `${Number(root.lot).toLocaleString("en-US")} ${root.ticker} sold for ${xchMsg(sellInfo.priceMojos / MOJOS_PER_XCH)} XCH`,
                 detail: `atomic settlement · seller ${labelOfPh(sellInfo.sellerPh)} → buyer ${labelOfPh(nextOwner)} · descendant coin ${descendant.coinId.slice(0, 18)}… unspent · XCH and inscription moved in one bundle`,
@@ -831,6 +830,7 @@ async function syncIndexer(db: Db): Promise<IndexerStatus> {
             if (nextOwner) {
               event = {
                 height,
+                timestamp: descendant.timestamp,
                 kind: "TRANSFER",
                 summary: `${Number(root.lot).toLocaleString("en-US")} ${root.ticker} → ${labelOfPh(nextOwner)}`,
                 detail: `${labelOfPh(ownerPh)} sent · old coin spent at ${height.toLocaleString("en-US")} · descendant ${descendant.coinId.slice(0, 18)}… created unspent · same ticker, same amount`,
@@ -1034,9 +1034,9 @@ async function syncIndexer(db: Db): Promise<IndexerStatus> {
         if (existing)
           await db
             .update(schema.events)
-            .set({ detail: e.detail })
+            .set({ detail: e.detail, createdAt: e.timestamp ? new Date(e.timestamp*1000) : undefined })
             .where(eq(schema.events.id, existing.id));
-        else await logEvent(db, e.height, e.kind, e.summary, e.detail);
+        else await logEvent(db, e.height, e.kind, e.summary, e.detail, e.timestamp);
       }
       for (const row of existingEvents) {
         if (
@@ -1425,6 +1425,7 @@ export const Actions = {
           kind: z.string(),
           summary: z.string(),
           detail: z.string(),
+          date: z.string(),
         }),
       ),
     }),
@@ -1550,13 +1551,7 @@ export const Actions = {
             historyAt: (o.statusAt ?? o.createdAt).toISOString(),
           };
         }),
-        events: eventRows.map((e) => ({
-          id: e.id,
-          height: e.height,
-          kind: e.kind,
-          summary: e.summary,
-          detail: e.detail,
-        })),
+        events: eventRows.map((e) => ({ id: e.id, height: e.height, kind: e.kind, summary: e.summary, detail: e.detail, date: e.createdAt.toISOString() })),
       };
     },
   }),
