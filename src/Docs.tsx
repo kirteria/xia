@@ -407,21 +407,14 @@ export function DocsSection() {
                   {para}
                 </p>
               ))}
-              {sub.code &&
-                (section.id === "technical" ? (
-                  // Technical code: one line stays one line. Long
-                  // lines (mod hashes, curried values) scroll
-                  // left-right inside the box on mobile instead of
-                  // wrapping into a broken-looking new line; the
-                  // box itself never widens the page.
-                  <pre className="mt-3 w-full min-w-0 max-w-full overflow-x-auto whitespace-pre border border-[#2b3d5a] bg-black px-3 py-3 font-mono text-[11px] leading-relaxed text-[#c8d6e8] [-webkit-overflow-scrolling:touch]">
-                    {sub.code.join("\n")}
-                  </pre>
-                ) : (
-                  <pre className="mt-3 w-full max-w-full overflow-x-hidden whitespace-pre-wrap break-all border border-[#2b3d5a] bg-black px-3 py-3 font-mono text-[11px] leading-relaxed text-[#c8d6e8] [overflow-wrap:anywhere]">
-                    {sub.code.join("\n")}
-                  </pre>
-                ))}
+              {sub.code && (
+                // Code / API GET lines: one line stays one line.
+                // Long lines scroll left-right inside the box on
+                // mobile instead of wrapping; box never widens page.
+                <pre className="mt-3 w-full min-w-0 max-w-full overflow-x-auto whitespace-pre border border-[#2b3d5a] bg-black px-3 py-3 font-mono text-[11px] leading-relaxed text-[#c8d6e8] [-webkit-overflow-scrolling:touch]">
+                  {sub.code.join("\n")}
+                </pre>
+              )}
               {sub.bullets && (
                 <ul className="mt-2 flex flex-col gap-1.5">
                   {sub.bullets.map((bullet) => (
