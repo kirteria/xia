@@ -3828,29 +3828,33 @@ export function App() {
               <div className="w-full space-y-2">
                 <div className="flex w-full items-baseline justify-between gap-2 whitespace-nowrap font-mono text-xs font-bold leading-tight">
                   <span className="text-[#e8eef5]">
-                    Coin{" "}
+                    Coin ID{" "}
                     <span className="font-normal text-[#93a5bd]">
                       {token.deployId ? trunc(token.deployId, 10) : "—"}
                     </span>
                   </span>
                   <span className="text-[#e8eef5]">
-                    Remaining:{" "}
+                    Block{" "}
+                    <span className="font-normal text-[#93a5bd]">
+                      {fmtInt(token.createdHeight)}
+                    </span>
+                  </span>
+                </div>
+                <div className="flex w-full items-baseline justify-between gap-2 whitespace-nowrap font-mono text-xs font-bold leading-tight">
+                  <span className="text-[#e8eef5]">
+                    Minted{" "}
+                    <span className="font-normal text-[#93a5bd]">
+                      {fmtInt(token.mintedUnits)}/{fmtInt(token.maxSupply)}
+                    </span>
+                  </span>
+                  <span className="text-[#e8eef5]">
+                    Remaining{" "}
                     <span className="font-normal text-[#93a5bd]">
                       {fmtInt(Math.max(0, token.maxLots - token.mintedLots))} lots
                     </span>
                   </span>
                 </div>
-                {/* Mint bar labels exactly like the Mint page:
-                    small x / x Minted left, percent right. */}
-                <div>
-                  <div className="mb-1 flex justify-between font-mono text-[11px] text-[#93a5bd]">
-                    <span>
-                      {fmtInt(token.mintedUnits)} / {fmtInt(token.maxSupply)} Minted
-                    </span>
-                    <span>{pct(token.mintedLots, token.maxLots).toFixed(0)}%</span>
-                  </div>
-                  <ProgressBar value={pct(token.mintedLots, token.maxLots)} />
-                </div>
+                <ProgressBar value={pct(token.mintedLots, token.maxLots)} />
               </div>
             </div>
             <div className="grid grid-cols-2 gap-2 px-2.5 pb-2.5 pt-1">
@@ -4083,7 +4087,7 @@ export function App() {
                         <div className="w-full space-y-3">
                           <div className="flex w-full items-baseline justify-between gap-2 whitespace-nowrap font-mono text-xs font-bold leading-tight">
                             <span className="text-[#e8eef5]">
-                              Coin{" "}
+                              Coin ID{" "}
                               <span className="font-normal text-[#93a5bd]">{trunc(coin.coinId, 10)}</span>
                             </span>
                             <span className="text-[#e8eef5]">
@@ -4332,7 +4336,7 @@ export function App() {
                     <span className="font-mono text-base font-bold text-[#e8eef5]">{fmtInt(coin.amount)}</span>
                   </div>
                   <div className="flex flex-1 items-center px-3"><div className="w-full space-y-3 font-mono text-xs font-bold">
-                    <div className="flex justify-between"><span className="text-[#e8eef5]">Coin <span className="font-normal text-[#93a5bd]">{trunc(coin.coinId,10)}</span></span><span className="text-[#e8eef5]">Block <span className="font-normal text-[#93a5bd]">{fmtInt(coin.createdHeight)}</span></span></div>
+                    <div className="flex justify-between"><span className="text-[#e8eef5]">Coin ID <span className="font-normal text-[#93a5bd]">{trunc(coin.coinId,10)}</span></span><span className="text-[#e8eef5]">Block <span className="font-normal text-[#93a5bd]">{fmtInt(coin.createdHeight)}</span></span></div>
                     <div className="flex justify-between"><span className="text-[#e8eef5]">Floor Price <span className="font-normal text-[#93a5bd]">{token?.floorXch==null?"—":`${fmtPrice(token.floorXch)} XCH`}</span></span><span className="text-[#d9e96f]">{offers.some(o=>o.coinDbId===coin.id)?"Listed":"Unlisted"}</span></div>
                   </div></div>
                 </div>))}
