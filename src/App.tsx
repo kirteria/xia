@@ -3824,8 +3824,10 @@ export function App() {
                 {token.ticker}
               </span>
             </div>
+            {/* Same spacing/position as Owned card: two text rows,
+                space-y-3, centered between title and buttons. */}
             <div className="flex flex-1 items-center px-3">
-              <div className="w-full space-y-2">
+              <div className="w-full space-y-3">
                 <div className="flex w-full items-baseline justify-between gap-2 whitespace-nowrap font-mono text-xs font-bold leading-tight">
                   <span className="text-[#e8eef5]">
                     Coin ID{" "}
@@ -3854,7 +3856,6 @@ export function App() {
                     </span>
                   </span>
                 </div>
-                <ProgressBar value={pct(token.mintedLots, token.maxLots)} />
               </div>
             </div>
             <div className="grid grid-cols-2 gap-2 px-2.5 pb-2.5 pt-1">
