@@ -58,6 +58,7 @@ type View =
   | "deploy"
   | "explorer"
   | "wallet"
+  | "address"
   | "activity"
   | "docs";
 // ------------------------------------------------------------- ROUTES
@@ -67,7 +68,8 @@ type View =
 //           /trade/token/{ticker}-{coinId}
 //   /deploy  /mint  /mint/token/{ticker}-{coinId} (lime border)
 //   /explorer  /explorer/token/{ticker}-{coinId} (inspector popup)
-//   /wallet  /wallet/{address}  /activity  /activity/{address}
+//   /wallet  /wallet/{address}  /address/{address}
+//   /activity  /activity/{address}
 //   /docs  /oauth/callback
 // {coinId} is the token deploy id, so two deploys of one ticker
 // never mix. The artifact is served under a gateway prefix; the
@@ -92,6 +94,7 @@ const ROUTE_VIEWS: View[] = [
   "deploy",
   "explorer",
   "wallet",
+  "address",
   "activity",
   "docs",
 ];
@@ -135,6 +138,7 @@ function parseRoute(pathname: string): Route {
     (route.view === "mint" && (rest.length === 0 || (rest.length === 2 && rest[0] === "token"))) ||
     (route.view === "explorer" && (rest.length === 0 || (rest.length === 2 && rest[0] === "token"))) ||
     ((route.view === "wallet" || route.view === "activity") && rest.length <= 1) ||
+    (route.view === "address" && rest.length === 1) ||
     ((route.view === "deploy" || route.view === "docs") && rest.length === 0);
   if (!valid) { route.notFound = true; return route; }
   if (route.view === "market" && rest[0]) route.tokenSlug = rest[0];
@@ -153,7 +157,7 @@ function parseRoute(pathname: string): Route {
     route.tokenSlug = rest[1];
   }
   if (
-    (route.view === "wallet" || route.view === "activity") &&
+    (route.view === "wallet" || route.view === "activity" || route.view === "address") &&
     rest[0]
   )
     route.address = rest[0];
@@ -745,6 +749,22 @@ const EMPTY_TOKEN: Token = {
   priceHistory: [],
 };
 
+// Address click -> public XIA wallet; small icon -> Spacescan.
+function AddressLink({address,label,onOpen,className=""}:{address:string;label:string;onOpen?:(a:string)=>void;className?:string}) {
+  if (!address.startsWith("xch1")) return <span className={className}>{label}</span>;
+  return (
+    <span className="inline-flex items-center gap-1">
+      <a href={`/address/${address}`} aria-label={`Address ${label} public wallet`}
+        className={`no-underline outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#d9e96f] ${className}`}
+        onClick={onOpen ? (e)=>{e.preventDefault();onOpen(address);} : undefined}>{label}</a>
+      <a href={`https://www.spacescan.io/address/${address}`} target="_blank" rel="noreferrer"
+        aria-label={`Address ${label} on Spacescan`} title="Spacescan"
+        className="text-[10px] leading-none text-[#93a5bd] no-underline hover:text-[#d9e96f]">↗</a>
+    </span>
+  );
+}
+const MOCK_ADDRESS = "xch1l8jc54yf3wxxkp0v3w3kl4lgmq52ysyva86d0hzvky05yqv6g77qcy5zaf";
+
 function Inspector({
   coin,
   token,
@@ -885,16 +905,10 @@ function Inspector({
     ],
     ["Ticker / Amount", `${fmtInt(coin.amount)} ${coin.ticker}`],
     ["Coin Value", "1 mojo"],
-    ["Deployer", token ? trunc(token.deployerAddress, 22) : "—"],
+    ["Deployer", token ? <AddressLink address={token.deployerAddress} label={trunc(token.deployerAddress,22)} /> : "—"],
     [
       "Last Owner",
-      ownerAddress.startsWith("xch1")
-        ? spacescanLink(
-            `https://www.spacescan.io/address/${ownerAddress}`,
-            trunc(ownerAddress, 22),
-            `Last owner ${trunc(ownerAddress, 22)} on Spacescan`,
-          )
-        : trunc(ownerAddress, 22),
+<AddressLink address={ownerAddress} label={trunc(ownerAddress,22)} />,
     ],
     [
       "Last Puzzle",
@@ -2242,6 +2256,9 @@ export function App() {
         const address = routeAddress ?? vaultCtx?.address;
         return address ? `/wallet/${address}` : "/wallet";
       }
+      case "address": {
+        return routeAddress ? `/address/${routeAddress}` : "/market";
+      }
       case "activity": {
         const address = routeAddress ?? vaultCtx?.address;
         return address ? `/activity/${address}` : "/activity";
@@ -2473,6 +2490,12 @@ export function App() {
     setView("market");
   };
 
+  const openAddress = (address: string) => {
+    setRouteAddress(address);
+    setExplorerTokenPopupTicker(null);
+    setTradeMenuOpen(false);
+    setView("address");
+  };
   const navItems: { id: View; label: string }[] = [
     { id: "market", label: "Market" },
     { id: "trade", label: "Trade" },
@@ -4061,6 +4084,65 @@ export function App() {
     </div>
   );
 
+
+  // Public wallet: same Wallet layout, read-only. No Send,
+  // Transfer, Burn or Sell. Mock lots only for TEST4 deployer
+  // preview when that address currently holds none.
+  const renderPublicWallet = () => {
+    const address = routeAddress ?? "";
+    const realLots = data.coins.filter((c) => c.ownerAddress === address && c.spentHeight === null);
+    const isMock = address === MOCK_ADDRESS && realLots.length === 0;
+    const token = data.tokens[0];
+    const lots: Coin[] = isMock && token ? [1,2,3].map((n) => ({
+      id: -n, coinId: `mock${n}`.padEnd(66,"0"), ticker: token.ticker,
+      amount: token.mintLot, ownerAddress: address, ownerLabel: shortAddress(address),
+      ownerPh: null, isMine: false, puzzleHash: "0".repeat(64), parentCoinId: null,
+      createdHeight: token.createdHeight + n, spentHeight: null, lineageDepth: n,
+    })) : realLots;
+    const offers = data.offers.filter((o) => o.sellerAddress === address && o.status === "open");
+    const balance = isMock ? 1234500000000 : 0;
+    const last = lastWalletActivity(data.events, address);
+    return (
+      <div className="flex min-h-0 flex-1 flex-col gap-3">
+        <div className="grid gap-3 lg:grid-cols-12">
+          <Panel title="Balance" className="lg:col-span-5" right={
+            <div className="font-mono text-base font-bold text-[#e8eef5]">{fmtXch(balance)} <span className="text-sm text-[#d9e96f]">XCH</span></div>}>
+            <div className="grid auto-rows-fr grid-cols-2 gap-2 font-mono text-xs">
+              {[["Inscription Lots",String(lots.length)],["Locked in Lots",`${lots.length} Mojo`],["Offers",String(offers.length)],["Last Activity",last]].map(([k,v])=>(
+                <div key={k} className="min-w-0 border border-[#1d2c44] px-2 py-1.5">
+                  <div className="min-h-[30px] text-[11px] leading-[15px] text-[#93a5bd]">{k}</div>
+                  <div className="overflow-x-auto whitespace-nowrap font-bold text-[#e8eef5] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">{v}</div>
+                </div>))}
+            </div>
+          </Panel>
+          <Panel title="Address" className="lg:col-span-7">
+            <div className="flex min-h-[7.5rem] items-center justify-center px-2 text-center">
+              <AddressLink address={address} label={address} onOpen={openAddress} className="break-all font-mono text-sm font-bold text-[#e8eef5]" />
+            </div>
+          </Panel>
+        </div>
+        <Panel title="Inscription Lots" className="flex min-h-0 flex-1 flex-col" bodyClassName="flex min-h-0 flex-1 flex-col">
+          {lots.length===0 ? (
+            <div className="flex min-h-[20rem] flex-1 items-center justify-center font-mono text-sm text-[#93a5bd]">No inscription lots.</div>
+          ) : (
+            <div className="grid min-h-[20rem] flex-1 content-start gap-2 overflow-y-auto pr-1 md:grid-cols-2 xl:grid-cols-3 lg:min-h-0">
+              {lots.map((coin)=>(
+                <div key={coin.id} className="flex h-[160px] flex-col border border-[#2b3d5a] bg-[#101c2d]">
+                  <div className="flex items-baseline justify-between gap-2 px-3 py-2.5">
+                    <span className="font-mono text-base font-bold text-[#d9e96f]">{coin.ticker}</span>
+                    <span className="font-mono text-base font-bold text-[#e8eef5]">{fmtInt(coin.amount)}</span>
+                  </div>
+                  <div className="flex flex-1 items-center px-3"><div className="w-full space-y-3 font-mono text-xs font-bold">
+                    <div className="flex justify-between"><span className="text-[#e8eef5]">Coin <span className="font-normal text-[#93a5bd]">{trunc(coin.coinId,10)}</span></span><span className="text-[#e8eef5]">Block <span className="font-normal text-[#93a5bd]">{fmtInt(coin.createdHeight)}</span></span></div>
+                    <div className="flex justify-between"><span className="text-[#e8eef5]">Floor Price <span className="font-normal text-[#93a5bd]">{token?.floorXch==null?"—":`${fmtPrice(token.floorXch)} XCH`}</span></span><span className="text-[#d9e96f]">{offers.some(o=>o.coinDbId===coin.id)?"Listed":"Unlisted"}</span></div>
+                  </div></div>
+                </div>))}
+            </div>)}
+        </Panel>
+      </div>
+    );
+  };
+
   // ------------------------------------------------------------- TRADE
   // Exchange layout: pair bar (Ticker / XCH selector opening a
   // centered token popup, price stats on the right), order book underneath,
@@ -5064,7 +5146,7 @@ export function App() {
                 )}
                 {detailRow(
                   "Seller",
-                  buyOffer ? shortAddress(buyOffer.sellerAddress) : "-",
+                  buyOffer ? <AddressLink address={buyOffer.sellerAddress} label={shortAddress(buyOffer.sellerAddress)} onOpen={openAddress} className="text-[#e8eef5]" /> : "-",
                 )}
                 {detailRow("Coin", buyOffer ? trunc(buyOffer.coinId, 12) : "-")}
                 {/* Under Coin: the offer value, offer1… with a copy
@@ -6004,15 +6086,7 @@ export function App() {
       role: string,
     ) =>
       address ? (
-        <a
-          href={`https://www.spacescan.io/address/${address}`}
-          target="_blank"
-          rel="noreferrer"
-          aria-label={`${role} ${label} on Spacescan`}
-          className={linkCls}
-        >
-          {label}
-        </a>
+        <AddressLink address={address} label={label} onOpen={openAddress} className={linkCls} />
       ) : (
         <span className="text-[#93a5bd]">—</span>
       );
@@ -6714,15 +6788,7 @@ export function App() {
                     </span>
                     <span className={cellCls}>
                       {row.fullAddress ? (
-                        <a
-                          href={`https://www.spacescan.io/address/${row.fullAddress}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          aria-label={`Address ${row.address} on Spacescan`}
-                          className={linkCls}
-                        >
-                          {row.address}
-                        </a>
+                        <AddressLink address={row.fullAddress} label={row.address} onOpen={openAddress} className={linkCls} />
                       ) : (
                         <span className="text-[#d9e96f]">{row.address}</span>
                       )}
@@ -6861,6 +6927,7 @@ export function App() {
         {view === "explorer" && renderExplorer()}
         {view === "wallet" &&
           (walletConnected ? renderWallet() : renderLocked("Wallet"))}
+        {view === "address" && renderPublicWallet()}
         {view === "activity" &&
           (walletConnected ? renderActivity() : renderLocked("Activity"))}
         {view === "docs" && <DocsSection />}
