@@ -85,10 +85,20 @@ function cors(origin: string | null): Record<string, string> {
   };
 }
 
-function json(data: unknown, status: number, origin: string | null): Response {
+// Public Explorer/API reads are cacheable at the edge and in
+// browsers (short for live lists, long for historical blocks),
+// so repeat visitors do not each cost a Worker + D1 read.
+// Internal state / health / fee stay uncached.
+function json(data: unknown, status: number, origin: string | null, cacheSeconds = 0): Response {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { "content-type": "application/json", ...cors(origin) },
+    headers: {
+      "content-type": "application/json",
+      "cache-control": cacheSeconds > 0 && status === 200
+        ? `public, max-age=${cacheSeconds}, s-maxage=${cacheSeconds}, stale-while-revalidate=60`
+        : "no-store",
+      ...cors(origin),
+    },
   });
 }
 
@@ -156,7 +166,8 @@ async function refreshState(env:Env,minIntervalMs=60000):Promise<unknown>{
   })().finally(()=>refreshing=null);
   return refreshing;
 }
-async function cachedState(env:Env,ctx?:ExecutionContext):Promise<State>{const c=await cacheGet(env,"state");let state:State;if(c){if(c.age>10000&&ctx)ctx.waitUntil(refreshState(env).catch(()=>{}));state=c.value as State}else state=await refreshState(env) as State;const pk=await peak(env,ctx);if(pk&&pk.height>state.height)return {...state,height:pk.height};return state}
+let stateMem:{v:State,at:number}|null=null;
+async function cachedState(env:Env,ctx?:ExecutionContext):Promise<State>{let state:State;if(stateMem&&Date.now()-stateMem.at<10000){state=stateMem.v}else{const c=await cacheGet(env,"state");if(c){if(c.age>10000&&ctx)ctx.waitUntil(refreshState(env).catch(()=>{}));state=c.value as State}else state=await refreshState(env) as State;stateMem={v:state,at:Date.now()}}const pk=await peak(env,ctx);if(pk&&pk.height>state.height)return {...state,height:pk.height};return state}
 // Stale-while-revalidate that never caches an invalid value
 // (a null fee/price from a Coinset timeout used to stick in D1
 // and show Gas -) and never overwrites last-good with invalid.
@@ -606,10 +617,12 @@ export default {
         // A mutation must show on the next state read (a placed
         // bid in the book, a cancelled bid gone), never behind
         // the stale-while-revalidate cache.
-        if (!name.startsWith("fetch"))
+        if (!name.startsWith("fetch")) {
+          stateMem = null;
           await env.DB.prepare("DELETE FROM cache WHERE key='state'")
             .run()
             .catch(() => {});
+        }
         return json(result, 200, origin);
       }
 
@@ -621,7 +634,7 @@ export default {
           .filter((t) => !ticker || t.ticker === ticker.toUpperCase())
           .map(publicToken);
         const p = paginate(rows, url);
-        return json({ tokens: p.items, ...pageMeta(p) }, 200, origin);
+        return json({ tokens: p.items, ...pageMeta(p) }, 200, origin, 10);
       }
       const tokenMatch = /^\/api\/tokens\/(.+)-([0-9a-fA-F]{64})$/.exec(path);
       if (tokenMatch) {
@@ -632,7 +645,7 @@ export default {
               (tokenMatch[2] as string).toLowerCase(),
         );
         if (!token) return json({ error: "Token not found." }, 404, origin);
-        return json(publicToken(token), 200, origin);
+        return json(publicToken(token), 200, origin, 10);
       }
       if (path === "/api/offers") {
         const ticker = url.searchParams.get("ticker");
@@ -642,7 +655,7 @@ export default {
           .filter((o) => status === "all" || o.status === status)
           .map(publicOffer);
         const p = paginate(rows, url);
-        return json({ offers: p.items, ...pageMeta(p) }, 200, origin);
+        return json({ offers: p.items, ...pageMeta(p) }, 200, origin, 10);
       }
       if (path === "/api/bids") {
         const ticker = url.searchParams.get("ticker");
@@ -652,7 +665,7 @@ export default {
           .filter((b) => status === "all" || b.status === status)
           .map((b) => publicBid(state, b));
         const p = paginate(rows, url);
-        return json({ bids: p.items, ...pageMeta(p) }, 200, origin);
+        return json({ bids: p.items, ...pageMeta(p) }, 200, origin, 10);
       }
       if (path === "/api/transactions") {
         const rows = transactions(state, {
@@ -662,7 +675,7 @@ export default {
           address: url.searchParams.get("address"),
         });
         const p = paginate(rows, url);
-        return json({ transactions: p.items, ...pageMeta(p) }, 200, origin);
+        return json({ transactions: p.items, ...pageMeta(p) }, 200, origin, 10);
       }
       if (path === "/api/blocks/latest") {
         const pk = await peak(env, ctx);
@@ -672,7 +685,7 @@ export default {
           const records = (await runAction(env,"getBlockRecords",{heights:[height]})) as { records: { timestamp: number | null }[] };
           timestamp = records.records[0]?.timestamp ?? null;
         }
-        return json({height,header_hash:pk?.headerHash ?? null,timestamp,date:timestamp?new Date(timestamp*1000).toISOString():null,inscriptions:inscriptionsAt(state,height),transactions:state.events.filter(e=>e.height===height).length},200,origin);
+        return json({height,header_hash:pk?.headerHash ?? null,timestamp,date:timestamp?new Date(timestamp*1000).toISOString():null,inscriptions:inscriptionsAt(state,height),transactions:state.events.filter(e=>e.height===height).length},200,origin,10);
       }
       if (path === "/api/blocks") {
         // Blocks with XIA activity, newest first, plus the
@@ -694,7 +707,7 @@ export default {
             date: state.events.find((e) => e.height === height)?.date ?? null,
           }));
         const p = paginate(rows, url);
-        return json({ blocks: p.items, ...pageMeta(p) }, 200, origin);
+        return json({ blocks: p.items, ...pageMeta(p) }, 200, origin, 10);
       }
       const blockMatch = /^\/api\/blocks\/(\d+)$/.exec(path);
       if (blockMatch) {
@@ -709,7 +722,7 @@ export default {
           date: record.timestamp ? new Date(record.timestamp * 1000).toISOString() : null,
           inscriptions: inscriptionsAt(state, height),
           transactions: transactions(state).filter((r) => r.block === height),
-        }, 200, origin);
+        }, 200, origin, 3600);
       }
       const walletMatch = /^\/api\/wallets\/([^/]+)$/.exec(path);
       if (walletMatch) {
@@ -729,7 +742,7 @@ export default {
           bids_open: (state.bids ?? []).filter(
             (b) => b.buyerAddress === address && b.status === "open",
           ).length,
-        }, 200, origin);
+        }, 200, origin, 10);
       }
       const lotsMatch = /^\/api\/wallets\/([^/]+)\/lots$/.exec(path);
       if (lotsMatch) {
@@ -746,7 +759,7 @@ export default {
           )
           .map(publicLot);
         const p = paginate(rows, url);
-        return json({ address, lots: p.items, ...pageMeta(p) }, 200, origin);
+        return json({ address, lots: p.items, ...pageMeta(p) }, 200, origin, 10);
       }
       const activityMatch = /^\/api\/activity\/([^/]+)$/.exec(path);
       if (activityMatch) {
@@ -806,7 +819,7 @@ export default {
           bids_open: (state.bids ?? []).filter((b) => b.status === "open").length,
           volume_xch: state.tokens.reduce((sum, t) => sum + t.volumeXch, 0),
           latest_block: pk?.height ?? state.height,
-        }, 200, origin);
+        }, 200, origin, 10);
       }
       return json({ error: "Not found." }, 404, origin);
     } catch (e) {
@@ -820,6 +833,6 @@ export default {
   async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
     // Cron is the batch trigger: force past the 60s gate,
     // refreshState still skips when peak <= checkpoint.
-    ctx.waitUntil((async()=>{await env.DB.prepare("DELETE FROM webhook_events WHERE received_at<?").bind(Date.now()-7*86400000).run().catch(()=>{});await refreshPeak(env);await refreshState(env,0);await cachedAction(env,undefined,"price","getChiaPrice",{},0,(v:any)=>typeof v?.usd==="number"&&v.usd>0);await runAction(env,"getFeeEstimate",{});})().catch(()=>{}));
+    ctx.waitUntil((async()=>{await env.DB.prepare("DELETE FROM webhook_events WHERE received_at<?").bind(Date.now()-12*3600000).run().catch(()=>{});await refreshPeak(env);await refreshState(env,0);await cachedAction(env,undefined,"price","getChiaPrice",{},0,(v:any)=>typeof v?.usd==="number"&&v.usd>0);await runAction(env,"getFeeEstimate",{});})().catch(()=>{}));
   },
 };

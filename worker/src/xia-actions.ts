@@ -45,6 +45,25 @@ async function logEvent(db: Db, height: number, kind: string, summary: string, d
   await db.insert(schema.events).values({ height, kind, summary, detail, ...(timestamp ? { createdAt: new Date(timestamp*1000) } : {}) });
 }
 
+// D1 optimization: sync writes are collected and sent with
+// db.batch() (one round trip per chunk), and unchanged rows
+// are never rewritten. A quiet batch (no new XIA activity)
+// now costs zero row writes instead of rewriting every
+// token/coin/event row each minute. Permanent history rows
+// are never pruned here; only stale indexed duplicates are
+// removed, exactly as before.
+async function batchWrite(db: Db, stmts: any[]) {
+  for (let i = 0; i < stmts.length; i += 50)
+    await db.batch(stmts.slice(i, i + 50) as any);
+}
+const rowChanged = (row: any, values: Record<string, unknown>) =>
+  Object.entries(values).some(([k, v]) => {
+    if (v === undefined) return false;
+    const cur = row[k] instanceof Date ? row[k].getTime() : row[k];
+    const next = v instanceof Date ? v.getTime() : v;
+    return cur !== next;
+  });
+
 async function getWallet(db: Db) {
   const rows = await db.select().from(schema.wallet).limit(1);
   const row = rows[0];
@@ -585,12 +604,14 @@ async function syncIndexer(db: Db): Promise<IndexerStatus> {
     // indexed from a previous registry so old tokens, lots,
     // offers and events never reappear from D1.
     registryCache = null;
-    await db.delete(schema.bids);
-    await db.delete(schema.offers);
-    await db.delete(schema.coins);
-    await db.delete(schema.tokens);
-    await db.delete(schema.pricePoints);
-    await db.delete(schema.events);
+    await batchWrite(db, [
+      db.delete(schema.bids),
+      db.delete(schema.offers),
+      db.delete(schema.coins),
+      db.delete(schema.tokens),
+      db.delete(schema.pricePoints),
+      db.delete(schema.events),
+    ]);
     let peakHeight = 0;
     try {
       const stateJson = await coinsetPost<{
@@ -916,10 +937,11 @@ async function syncIndexer(db: Db): Promise<IndexerStatus> {
       // Persist chain truth. Token names and stored sell offers are
       // user data and survive syncs; indexed rows are replaced.
       const w = await getWallet(db);
-      await db
-        .update(schema.wallet)
-        .set({ height: peakHeight })
-        .where(eq(schema.wallet.id, w.id));
+      if (w.height !== peakHeight)
+        await db
+          .update(schema.wallet)
+          .set({ height: peakHeight })
+          .where(eq(schema.wallet.id, w.id));
 
       const existingTokens = await db.select().from(schema.tokens);
       const nameByTicker = new Map(existingTokens.map((t) => [t.ticker, t.name]));
@@ -929,6 +951,7 @@ async function syncIndexer(db: Db): Promise<IndexerStatus> {
           t.ticker,
           (volumeByTicker.get(t.ticker) ?? 0) + t.priceMojos / MOJOS_PER_XCH,
         );
+      const tokenWrites: any[] = [];
       for (const record of state) {
         const values = {
           ticker: record.ticker,
@@ -944,19 +967,21 @@ async function syncIndexer(db: Db): Promise<IndexerStatus> {
           createdHeight: deployHeights.get(record.ticker) ?? peakHeight,
         };
         const existing = existingTokens.find((t) => t.ticker === record.ticker);
-        if (existing)
-          await db
-            .update(schema.tokens)
-            .set(values)
-            .where(eq(schema.tokens.id, existing.id));
-        else await db.insert(schema.tokens).values(values);
+        if (existing) {
+          if (rowChanged(existing, values))
+            tokenWrites.push(
+              db.update(schema.tokens).set(values).where(eq(schema.tokens.id, existing.id)),
+            );
+        } else tokenWrites.push(db.insert(schema.tokens).values(values));
       }
       const liveTickers = state.map((r) => r.ticker);
-      if (liveTickers.length)
-        await db
-          .delete(schema.tokens)
-          .where(notInArray(schema.tokens.ticker, liveTickers));
+      if (liveTickers.length && existingTokens.some((t) => !liveTickers.includes(t.ticker)))
+        tokenWrites.push(
+          db.delete(schema.tokens).where(notInArray(schema.tokens.ticker, liveTickers)),
+        );
+      await batchWrite(db, tokenWrites);
 
+      const coinWrites: any[] = [];
       const coinDbIdByCoinId = new Map<string, number>();
       const existingCoins = await db.select().from(schema.coins);
       const existingByCoinId = new Map(existingCoins.map((c) => [c.coinId, c]));
@@ -976,10 +1001,10 @@ async function syncIndexer(db: Db): Promise<IndexerStatus> {
         };
         const existing = existingByCoinId.get(values.coinId);
         if (existing) {
-          await db
-            .update(schema.coins)
-            .set(values)
-            .where(eq(schema.coins.id, existing.id));
+          if (rowChanged(existing, values))
+            coinWrites.push(
+              db.update(schema.coins).set(values).where(eq(schema.coins.id, existing.id)),
+            );
           coinDbIdByCoinId.set(values.coinId, existing.id);
         } else {
           const [created] = await db
@@ -990,6 +1015,8 @@ async function syncIndexer(db: Db): Promise<IndexerStatus> {
         }
       }
 
+      await batchWrite(db, coinWrites);
+
       // Offers: reconcile stored listings with chain, and record
       // chain-filled trades that have no stored listing.
       const offerRows = await db.select().from(schema.offers);
@@ -997,6 +1024,7 @@ async function syncIndexer(db: Db): Promise<IndexerStatus> {
       const coinIdByDbId = new Map(
         [...coinDbIdByCoinId.entries()].map(([coinId, id]) => [id, coinId]),
       );
+      const offerWrites: any[] = [];
       for (const offer of offerRows) {
         if (offer.status !== "open") continue;
         const makerCoinId = coinIdByDbId.get(offer.coinDbId);
@@ -1004,25 +1032,23 @@ async function syncIndexer(db: Db): Promise<IndexerStatus> {
         if (!maker || !maker.record.spent) continue;
         const trade = trades.find((t) => t.makerCoinId === makerCoinId);
         if (trade) {
-          await db
-            .update(schema.offers)
-            .set({
+          offerWrites.push(
+            db.update(schema.offers).set({
               status: "filled",
               buyerAddress: addressOfPh(trade.buyerOwnerPh),
               buyerLabel: labelOfPh(trade.buyerOwnerPh),
               filledHeight: trade.filledHeight,
               statusAt: new Date(trade.timestamp * 1000),
-            })
-            .where(eq(schema.offers.id, offer.id));
+            }).where(eq(schema.offers.id, offer.id)),
+          );
         } else {
-          await db
-            .update(schema.offers)
-            .set({
+          offerWrites.push(
+            db.update(schema.offers).set({
               status: "cancelled",
               cancelledHeight: maker.record.spent_block_index,
               statusAt: new Date(),
-            })
-            .where(eq(schema.offers.id, offer.id));
+            }).where(eq(schema.offers.id, offer.id)),
+          );
         }
       }
       for (const trade of trades) {
@@ -1032,7 +1058,7 @@ async function syncIndexer(db: Db): Promise<IndexerStatus> {
           (o) => o.coinDbId === makerDbId && o.status !== "cancelled",
         );
         if (hasRow) continue;
-        await db.insert(schema.offers).values({
+        offerWrites.push(db.insert(schema.offers).values({
           coinDbId: makerDbId,
           ticker: trade.ticker,
           amount: trade.amount,
@@ -1045,38 +1071,40 @@ async function syncIndexer(db: Db): Promise<IndexerStatus> {
           createdHeight: trade.createdHeight,
           filledHeight: trade.filledHeight,
           statusAt: new Date(trade.timestamp * 1000),
-        });
+        }));
       }
+      await batchWrite(db, offerWrites);
       const liveCoinIds = chainCoins.map((c) => c.record.coinId);
       if (liveCoinIds.length) {
-        const referenced = new Set(
-          (await db.select().from(schema.offers)).map((o) => o.coinDbId),
-        );
-        for (const coin of existingCoins) {
-          if (!liveCoinIds.includes(coin.coinId) && !referenced.has(coin.id))
-            await db.delete(schema.coins).where(eq(schema.coins.id, coin.id));
-        }
+        const referenced = new Set(offerRows.map((o) => o.coinDbId));
+        const staleIds = existingCoins
+          .filter((c) => !liveCoinIds.includes(c.coinId) && !referenced.has(c.id))
+          .map((c) => c.id);
+        if (staleIds.length)
+          await batchWrite(db, staleIds.map((id) =>
+            db.delete(schema.coins).where(eq(schema.coins.id, id))));
       }
 
       // Price points from real trades only.
       const pointRows = await db.select().from(schema.pricePoints);
+      const pointWrites: any[] = [];
       for (const trade of trades) {
         const priceXch = trade.priceMojos / MOJOS_PER_XCH;
         const existing = pointRows.find(
           (p) => p.ticker === trade.ticker && p.height === trade.filledHeight,
         );
-        if (existing)
-          await db
-            .update(schema.pricePoints)
-            .set({ priceXch })
-            .where(eq(schema.pricePoints.id, existing.id));
-        else
-          await db.insert(schema.pricePoints).values({
+        if (existing) {
+          if (existing.priceXch !== priceXch)
+            pointWrites.push(db.update(schema.pricePoints).set({ priceXch })
+              .where(eq(schema.pricePoints.id, existing.id)));
+        } else
+          pointWrites.push(db.insert(schema.pricePoints).values({
             ticker: trade.ticker,
             priceXch,
             height: trade.filledHeight,
-          });
+          }));
       }
+      await batchWrite(db, pointWrites);
 
       // Indexed events replace prior indexed events; user-recorded
       // OFFER / XCH SEND rows stay.
@@ -1085,6 +1113,7 @@ async function syncIndexer(db: Db): Promise<IndexerStatus> {
       const liveKeys = new Set(
         events.map((e) => `${e.kind}|${e.height}|${e.summary}`),
       );
+      const eventWrites: any[] = [];
       for (const e of events) {
         const existing = existingEvents.find(
           (row) =>
@@ -1092,20 +1121,25 @@ async function syncIndexer(db: Db): Promise<IndexerStatus> {
             row.height === e.height &&
             row.summary === e.summary,
         );
-        if (existing)
-          await db
-            .update(schema.events)
-            .set({ detail: e.detail, createdAt: e.timestamp ? new Date(e.timestamp*1000) : undefined })
-            .where(eq(schema.events.id, existing.id));
-        else await logEvent(db, e.height, e.kind, e.summary, e.detail, e.timestamp);
+        if (existing) {
+          const values = { detail: e.detail, createdAt: e.timestamp ? new Date(e.timestamp*1000) : undefined };
+          if (rowChanged(existing, values))
+            eventWrites.push(db.update(schema.events).set(values)
+              .where(eq(schema.events.id, existing.id)));
+        } else
+          eventWrites.push(db.insert(schema.events).values({
+            height: e.height, kind: e.kind, summary: e.summary, detail: e.detail,
+            ...(e.timestamp ? { createdAt: new Date(e.timestamp*1000) } : {}),
+          }));
       }
       for (const row of existingEvents) {
         if (
           indexedKinds.includes(row.kind) &&
           !liveKeys.has(`${row.kind}|${row.height}|${row.summary}`)
         )
-          await db.delete(schema.events).where(eq(schema.events.id, row.id));
+          eventWrites.push(db.delete(schema.events).where(eq(schema.events.id, row.id)));
       }
+      await batchWrite(db, eventWrites);
 
       const status: IndexerStatus = {
         ok: true,
@@ -1518,31 +1552,16 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       const indexer = await syncIndexer(db);
       const w = await getWallet(db);
-      const tokenRows = await db
-        .select()
-        .from(schema.tokens)
-        .orderBy(asc(schema.tokens.id));
-      const coinRows = await db
-        .select()
-        .from(schema.coins)
-        .orderBy(desc(schema.coins.id));
-      const offerRows = await db
-        .select()
-        .from(schema.offers)
-        .orderBy(desc(schema.offers.id));
-      const bidRows = await db
-        .select()
-        .from(schema.bids)
-        .orderBy(desc(schema.bids.id));
-      const pointRows = await db
-        .select()
-        .from(schema.pricePoints)
-        .orderBy(asc(schema.pricePoints.id));
-      const eventRows = await db
-        .select()
-        .from(schema.events)
-        .orderBy(desc(schema.events.id))
-        .limit(500);
+      // One db.batch round trip for all six reads.
+      const [tokenRows, coinRows, offerRows, bidRows, pointRows, eventRows] =
+        await db.batch([
+          db.select().from(schema.tokens).orderBy(asc(schema.tokens.id)),
+          db.select().from(schema.coins).orderBy(desc(schema.coins.id)),
+          db.select().from(schema.offers).orderBy(desc(schema.offers.id)),
+          db.select().from(schema.bids).orderBy(desc(schema.bids.id)),
+          db.select().from(schema.pricePoints).orderBy(asc(schema.pricePoints.id)),
+          db.select().from(schema.events).orderBy(desc(schema.events.id)).limit(500),
+        ] as any);
       const coinIdByDbId = new Map(coinRows.map((c) => [c.id, c.coinId]));
       return {
         height: w.height,
