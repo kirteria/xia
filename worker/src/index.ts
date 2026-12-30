@@ -119,7 +119,6 @@ async function runAction(
 async function cacheGet(env:Env,key:string){try{const r=await env.DB.prepare("SELECT value,updated_at FROM cache WHERE key=?").bind(key).first<{value:string,updated_at:number}>();return r?{value:JSON.parse(r.value),age:Date.now()-r.updated_at}:null}catch{return null}}
 async function cacheSet(env:Env,key:string,value:unknown){try{await env.DB.prepare("INSERT INTO cache(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(key,JSON.stringify(value),Date.now()).run()}catch{}}
 let refreshing:Promise<unknown>|null=null;
-async function refreshState(env:Env){if(!refreshing)refreshing=runAction(env,"getState",{}).then(async v=>{await cacheSet(env,"state",v);return v}).finally(()=>refreshing=null);return refreshing}
 type Peak={height:number,headerHash:string|null,timestamp:number|null,prevTxHeight:number|null};
 // Last-good Coinset peak, memory + D1. Coinset intermittently
 // times out; a stale peak beats null/slow on every request.
@@ -128,6 +127,35 @@ let peakRefreshing:Promise<Peak|null>|null=null;
 async function fetchPeak(env:Env):Promise<Peak|null>{const base=(env.COINSET_API??"").trim().replace(/\/+$/,"");if(!base)return null;try{const r=await fetch(`${base}/get_blockchain_state`,{method:"POST",headers:{"content-type":"application/json",...(env.COINSET_API_KEY?{authorization:`Bearer ${env.COINSET_API_KEY}`}:{})},body:"{}",signal:AbortSignal.timeout(4000)});if(!r.ok)return null;const j:any=await r.json();const pk=j?.blockchain_state?.peak;if(!pk||typeof pk.height!=="number"||pk.height<=0)return null;const v:Peak={height:pk.height,headerHash:typeof pk.header_hash==="string"?pk.header_hash:null,timestamp:typeof pk.timestamp==="number"?pk.timestamp:null,prevTxHeight:typeof pk.prev_transaction_block_height==="number"?pk.prev_transaction_block_height:null};peakMem={v,at:Date.now()};await cacheSet(env,"peak",v);return v}catch{return null}}
 function refreshPeak(env:Env){if(!peakRefreshing)peakRefreshing=fetchPeak(env).finally(()=>peakRefreshing=null);return peakRefreshing}
 async function peak(env:Env,ctx?:ExecutionContext):Promise<Peak|null>{let cached=peakMem;if(!cached){const c=await cacheGet(env,"peak");if(c&&typeof c.value?.height==="number"&&c.value.height>0){cached={v:c.value as Peak,at:Date.now()-c.age};peakMem=cached}}if(cached&&Date.now()-cached.at<10000)return cached.v;if(cached&&ctx){ctx.waitUntil(refreshPeak(env).catch(()=>null));return cached.v}return (await refreshPeak(env))??cached?.v??null}
+// Batch indexing: one lineage sync covers every height from
+// the D1 checkpoint to the current peak (the walk follows
+// parent->child sequentially, so no height can be skipped).
+// Webhook/API triggers are gated to one batch per 60s; the
+// every-minute cron forces a batch but still skips when the
+// peak has not moved past the checkpoint. The checkpoint only
+// advances after a successful sync, so a failed batch is
+// retried over the same range by the next trigger.
+type Checkpoint={height:number,batchFrom:number,batchTo:number,at:number};
+async function refreshState(env:Env,minIntervalMs=60000):Promise<unknown>{
+  if(refreshing)return refreshing;
+  refreshing=(async()=>{
+    const [stateCache,cpCache]=await Promise.all([cacheGet(env,"state"),cacheGet(env,"indexer_checkpoint")]);
+    const cp=(cpCache?.value??null) as Checkpoint|null;
+    if(stateCache&&cp){
+      if(Date.now()-cp.at<minIntervalMs)return stateCache.value;
+      const pk=await peak(env);
+      if(pk&&cp.height>=pk.height)return stateCache.value;
+    }
+    const v:any=await runAction(env,"getState",{});
+    await cacheSet(env,"state",v);
+    if(v?.indexer?.ok&&typeof v.indexer.indexedHeight==="number"&&v.indexer.indexedHeight>0){
+      const to=v.indexer.indexedHeight as number;
+      await cacheSet(env,"indexer_checkpoint",{height:to,batchFrom:cp?Math.min(cp.height+1,to):to,batchTo:to,at:Date.now()} satisfies Checkpoint);
+    }
+    return v;
+  })().finally(()=>refreshing=null);
+  return refreshing;
+}
 async function cachedState(env:Env,ctx?:ExecutionContext):Promise<State>{const c=await cacheGet(env,"state");let state:State;if(c){if(c.age>10000&&ctx)ctx.waitUntil(refreshState(env).catch(()=>{}));state=c.value as State}else state=await refreshState(env) as State;const pk=await peak(env,ctx);if(pk&&pk.height>state.height)return {...state,height:pk.height};return state}
 // Stale-while-revalidate that never caches an invalid value
 // (a null fee/price from a Coinset timeout used to stick in D1
@@ -441,12 +469,16 @@ async function health(env: Env, ctx?: ExecutionContext) {
     };
   })();
 
-  const [d1, coinset, indexer, price] = await Promise.allSettled([
+  const [d1, coinset, indexer, price, checkpoint] = await Promise.allSettled([
     d1Check,
     coinsetCheck,
     indexerCheck,
     priceCheck,
+    cacheGet(env, "indexer_checkpoint"),
   ]);
+  const batch = checkpoint.status === "fulfilled"
+    ? (checkpoint.value?.value as Checkpoint | undefined)
+    : undefined;
 
   const d1Ok = d1.status === "fulfilled" && d1.value === true;
   const coinsetHeight =
@@ -489,6 +521,9 @@ async function health(env: Env, ctx?: ExecutionContext) {
       registry_lineage_reachable: registryLineageReachable,
       indexed_height: state?.indexer.indexedHeight || null,
       synced_at: state?.indexer.syncedAt ?? null,
+      checkpoint_height: batch?.height ?? null,
+      batch_from: batch?.batchFrom ?? null,
+      batch_to: batch?.batchTo ?? null,
     },
     d1: { ok: d1Ok },
     coinset: { ok: coinsetOk, latest_block: coinsetHeight },
@@ -530,10 +565,17 @@ export default {
           }
           if (!ok) return json({error:"Invalid signature."},401,origin);
         }
+        // Throttle: at most one webhook-triggered batch per
+        // 60s (atomic claim in D1, safe across isolates).
+        // Throttled events are acked, not lost: the cron batch
+        // indexes from the checkpoint, covering their heights.
+        const now=Date.now();
+        const claim=await env.DB.prepare("INSERT INTO cache(key,value,updated_at) VALUES('webhook_last_index','1',?) ON CONFLICT(key) DO UPDATE SET updated_at=excluded.updated_at WHERE cache.updated_at<? RETURNING updated_at").bind(now,now-60000).first().catch(()=>null);
+        if(!claim) return json({ok:true,throttled:true},200,origin);
         const eventId=request.headers.get("x-coinset-event-id");
         if (eventId) { const seen=await env.DB.prepare("INSERT OR IGNORE INTO webhook_events(event_id,received_at) VALUES(?,?)").bind(eventId,Date.now()).run(); if(!seen.meta.changes) return json({ok:true,duplicate:true},200,origin); }
         ctx.waitUntil(refreshState(env).catch(()=>{}));
-        return json({ok:true},200,origin);
+        return json({ok:true,batch:true},200,origin);
       }
       // Frontend endpoints (D1 cache, stale-while-revalidate).
       // Full indexed state is web-internal only: the public
@@ -776,6 +818,8 @@ export default {
     }
   },
   async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
-    ctx.waitUntil((async()=>{await env.DB.prepare("DELETE FROM webhook_events WHERE received_at<?").bind(Date.now()-7*86400000).run().catch(()=>{});await refreshPeak(env);await refreshState(env);await cachedAction(env,undefined,"price","getChiaPrice",{},0,(v:any)=>typeof v?.usd==="number"&&v.usd>0);await runAction(env,"getFeeEstimate",{});})().catch(()=>{}));
+    // Cron is the batch trigger: force past the 60s gate,
+    // refreshState still skips when peak <= checkpoint.
+    ctx.waitUntil((async()=>{await env.DB.prepare("DELETE FROM webhook_events WHERE received_at<?").bind(Date.now()-7*86400000).run().catch(()=>{});await refreshPeak(env);await refreshState(env,0);await cachedAction(env,undefined,"price","getChiaPrice",{},0,(v:any)=>typeof v?.usd==="number"&&v.usd>0);await runAction(env,"getFeeEstimate",{});})().catch(()=>{}));
   },
 };
