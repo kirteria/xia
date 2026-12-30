@@ -6,7 +6,7 @@ XIA is an on-chain inscription asset protocol on Chia, where fixed token lots li
 
 A normal Chia coin can carry any amount. An XIA inscription coin carries exactly **1 mojo** and locks a fixed token lot inside its puzzle.
 
-Example: deploy `XIA` with supply `100,000` and lot `1,000`. The supply becomes 100 inscription lots. Each mint creates one 1-mojo coin worth `1,000 XIA`. The lot cannot split, merge, or change amount.
+Example: deploy `XIA` with supply `1,000,000` and lot `1,000`. The supply becomes 100 inscription lots. Each mint creates one 1-mojo coin worth `1,000 XIA`. The lot cannot split, merge, or change amount.
 
 ## How it works
 
